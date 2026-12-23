@@ -42,7 +42,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Tabs.attach(this)
+        val fresh = Tabs.fresh
+        Tabs.fresh = false
         if (savedInstanceState == null) handle(intent)
+        // A link or a notification says itself what to show.
+        if (if (savedInstanceState == null) intent.action == Intent.ACTION_MAIN else fresh) Tabs.start()
         setContent {
             val p by Settings.flow.collectAsState()
             NazoTheme(p) {

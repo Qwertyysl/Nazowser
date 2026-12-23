@@ -11,6 +11,8 @@ enum class Theme { SYSTEM, LIGHT, DARK, BLACK }
 enum class TabStrip { TOP, BOTTOM, HIDDEN }
 /** How a loading page shows in its address. */
 enum class Loading { FADE, SHINE, FRAME, AURORA, LINE }
+/** What shows when the app is started again. */
+enum class Start { CONTINUE, PAGE, HOME }
 enum class DialSize(val dp: Int) { MEDIUM(64), LARGE(80), HUGE(104) }
 enum class Search(val label: String, val url: String) {
     GOOGLE("Google", "https://www.google.com/search?q="),
@@ -45,7 +47,8 @@ data class Prefs(
     val tabStrip: TabStrip = TabStrip.HIDDEN,
     val dialSize: DialSize = DialSize.LARGE,
     val loading: Loading = Loading.FADE,
-    val restoreTabs: Boolean = true,
+    val start: Start = Start.CONTINUE,
+    val startPage: String = "",
     /** Number pad for number fields that do not say they are. */
     val smartKeyboard: Boolean = true,
     /** Hosts that may open windows by themselves. */
@@ -87,7 +90,9 @@ object Settings {
             tabStrip = enum("tabStrip", d.tabStrip),
             dialSize = enum("dialSize", d.dialSize),
             loading = enum("loading", d.loading),
-            restoreTabs = store.getBoolean("restoreTabs", d.restoreTabs),
+            // Before there was a choice, this could only be turned off.
+            start = enum("start", if (store.getBoolean("restoreTabs", true)) d.start else Start.HOME),
+            startPage = store.getString("startPage", null).orEmpty(),
             smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
             popups = strings("popups", d.popups),
             calculator = store.getBoolean("calculator", d.calculator),
@@ -121,7 +126,8 @@ object Settings {
             putString("tabStrip", p.tabStrip.name)
             putString("dialSize", p.dialSize.name)
             putString("loading", p.loading.name)
-            putBoolean("restoreTabs", p.restoreTabs)
+            putString("start", p.start.name)
+            putString("startPage", p.startPage)
             putBoolean("smartKeyboard", p.smartKeyboard)
             putStringSet("popups", p.popups)
             putBoolean("calculator", p.calculator)

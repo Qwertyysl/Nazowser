@@ -40,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -59,6 +60,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -71,6 +76,7 @@ import app.nazowser.core.Prefs
 import app.nazowser.core.Saver
 import app.nazowser.core.Search
 import app.nazowser.core.Settings
+import app.nazowser.core.Start
 import app.nazowser.core.TabStrip
 import app.nazowser.core.Theme
 import app.nazowser.web.Blocker
@@ -101,7 +107,7 @@ private fun summary(part: SettingsPart, p: Prefs, blocked: Long) = when (part) {
     SettingsPart.DATA -> "Penjimat ${p.saver.label.lowercase()}, ${Net.find(p)?.name ?: "DNS sistem"}"
     SettingsPart.DOWNLOAD -> "${p.connections} sambungan serentak"
     SettingsPart.WORK -> "Papan nombor, kalkulator, tetingkap"
-    SettingsPart.GENERAL -> "${p.search.label}, tab lama, padam data"
+    SettingsPart.GENERAL -> "${p.search.label}, laman permulaan, padam data"
 }
 
 @Composable
@@ -251,10 +257,21 @@ private fun Work(p: Prefs) {
 private fun General(p: Prefs) {
     val context = LocalContext.current
     var clearing by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     offerDefaultBrowser()?.let { Button(it, Modifier.fillMaxWidth()) { Text("Buka semua pautan di Nazowser") } }
     Card { Choice("Enjin carian", Search.entries, p.search, { it.label }) { Settings.update { copy(search = it) } } }
     Card {
-        Toggle("Buka semula tab lama", null, p.restoreTabs) { Settings.update { copy(restoreTabs = it) } }
+        Choice("Bila app dibuka semula", Start.entries, p.start, { when (it) { Start.CONTINUE -> "Sambung"; Start.PAGE -> "Laman sendiri"; Start.HOME -> "Laman utama" } }) {
+            if (it == Start.PAGE && p.startPage.isEmpty()) choosing = true else Settings.update { copy(start = it) }
+        }
+        Hint(when (p.start) {
+            Start.CONTINUE -> "Terus ke tempat terakhir kau tinggalkan."
+            Start.PAGE -> "Buka laman di bawah. Tab lama masih ada dalam senarai tab."
+            Start.HOME -> "Buka laman utama Nazowser. Tab lama masih ada dalam senarai tab."
+        })
+        if (p.start == Start.PAGE) Link("Alamat laman sendiri", p.startPage) { choosing = true }
+    }
+    Card {
         Link("Padam data pelayaran", "Sejarah, kuki, cache") { clearing = true }
     }
     val engine = remember { WebViewCompat.getCurrentWebViewPackage(context) }
@@ -264,6 +281,7 @@ private fun General(p: Prefs) {
         Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     if (clearing) ClearDialog { clearing = false }
+    if (choosing) StartDialog(p.startPage) { choosing = false }
 }
 
 val skipNames = listOf(
@@ -296,6 +314,29 @@ private fun Block(p: Prefs, onStats: () -> Unit) {
             Toggle(l.name, null, l.id !in p.disabledLists) { on -> Settings.update { copy(disabledLists = if (on) disabledLists - l.id else disabledLists + l.id) } }
         }
     }
+}
+
+@Composable
+private fun StartDialog(now: String, onClose: () -> Unit) {
+    var url by remember { mutableStateOf(now) }
+    val save = {
+        if (url.isNotBlank()) {
+            val address = asAddress(url) ?: "https://${url.trim()}"
+            Settings.update { copy(start = Start.PAGE, startPage = address) }
+            onClose()
+        }
+    }
+    AlertDialog(
+        onClose, title = { Text("Laman sendiri") },
+        confirmButton = { Button(save, enabled = url.isNotBlank()) { Text("Simpan") } },
+        dismissButton = { TextButton(onClose) { Text("Batal") } },
+        text = {
+            OutlinedTextField(
+                url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Alamat") }, placeholder = { Text("contoh.com") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { save() },
+            )
+        },
+    )
 }
 
 @Composable

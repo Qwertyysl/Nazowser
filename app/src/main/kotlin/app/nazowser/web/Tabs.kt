@@ -19,6 +19,7 @@ import app.nazowser.core.Db
 import app.nazowser.core.Net
 import app.nazowser.core.SavedTab
 import app.nazowser.core.Settings
+import app.nazowser.core.Start
 import app.nazowser.media.PlaybackService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,8 @@ object Tabs {
     /** The activity on screen, if any. */
     var activity: Context? = null; private set
     var visible = false; private set
+    /** The process has just begun, whatever Android remembers of the activity. */
+    var fresh = true
 
     /** What can be seen: the current tab and, behind a window, the pages it came from. */
     val front get() = generateSequence(current) { it.under }.take(8).toList()
@@ -61,11 +64,13 @@ object Tabs {
         this.app = app
         val memory = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         liveLimit = when (memory.totalMem shr 30) { in 0..2 -> 1; in 3..4 -> 2; in 5..7 -> 3; else -> 5 }
-        val saved = if (Settings.now.restoreTabs) Db.tabs() else emptyList()
+        val saved = Db.tabs()
         list += saved.map { Tab(it.id, it.url, it.title) }
         nextId = (saved.maxOfOrNull { it.id } ?: 0) + 1
         val last = Settings.mark("tab")
-        select(list.find { it.id == last } ?: list.lastOrNull() ?: add(Tab(nextId++)))
+        val left = list.find { it.id == last }
+        // Someone who left from the home screen comes back to it.
+        select(if (Settings.mark("home") == 1L) left?.also { it.home = true } ?: add(Tab(nextId++)) else left ?: list.lastOrNull() ?: add(Tab(nextId++)))
         // Scripts are fixed when a page view is made, so settings that change
         // them need new ones.
         scope.launch {
@@ -93,6 +98,16 @@ object Tabs {
         if (url.isNotEmpty()) tab.load(url)
         save()
         return tab
+    }
+
+    /** What the user wants to see when the app is started again. The other tabs stay. */
+    fun start() {
+        val p = Settings.now
+        if (p.start == Start.CONTINUE || playing != null) return
+        if (p.start == Start.HOME || p.startPage.isEmpty()) { open(); return }
+        // The same tab each time, or they would pile up.
+        val old = list.find { it.id == Settings.mark("startTab") }
+        if (old != null) { select(old); old.load(p.startPage) } else Settings.mark("startTab", open(p.startPage).id)
     }
 
     /** A tab whose page view exists right away, for a window a page opens. */
@@ -170,7 +185,10 @@ object Tabs {
         if (from in list.indices && to in list.indices) list.add(to, list.removeAt(from))
     }
 
-    fun save() = Db.saveTabs(list.filter { it.url.isNotEmpty() }.map { SavedTab(it.id, it.url, it.title) })
+    fun save() {
+        Settings.mark("home", if (current.home) 1 else 0)
+        Db.saveTabs(list.filter { it.url.isNotEmpty() }.map { SavedTab(it.id, it.url, it.title) })
+    }
 
     // ---- Memory ---------------------------------------------------------
 

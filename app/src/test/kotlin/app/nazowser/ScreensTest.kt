@@ -40,6 +40,7 @@ import app.nazowser.core.Db
 import app.nazowser.core.Formula
 import app.nazowser.ui.CalcState
 import app.nazowser.core.Settings
+import app.nazowser.core.Start
 import app.nazowser.core.Stats
 import app.nazowser.core.TabStrip
 import app.nazowser.core.Theme
@@ -112,6 +113,11 @@ class ScreensTest {
             shot("settings-${i + 2}")
         }
         ui.onNodeWithText("Padam data pelayaran").assertExists()
+        assertEquals(Start.CONTINUE, Settings.now.start)
+        ui.onNodeWithText("Laman utama").performClick()
+        assertEquals(Start.HOME, Settings.now.start)
+        shot("settings-start")
+        Settings.update { copy(start = Start.CONTINUE) }
         ui.onNodeWithContentDescription("Kembali").performClick()
         ui.onNodeWithText("Bar dan tab").performClick()
         ui.onNodeWithText("Aurora").performClick()
@@ -120,6 +126,21 @@ class ScreensTest {
         ui.onNodeWithContentDescription("Kembali").performClick()
         ui.onNodeWithContentDescription("Kembali").performClick()
         ui.onNodeWithText("YouTube").assertExists()
+    }
+
+    @Test fun startAgain() {
+        val page = Tab(910, "https://kedai.example/", "Kedai").apply { error = "ujian" }
+        ui.runOnIdle {
+            Tabs.list += page
+            Tabs.select(page)
+            Tabs.start()
+            assertEquals(page, Tabs.current)
+            Settings.update { copy(start = Start.HOME) }
+            Tabs.start()
+            assertTrue(Tabs.current.home && page in Tabs.list)
+            Settings.update { copy(start = Start.CONTINUE) }
+            Tabs.closeAll()
+        }
     }
 
     /** Frames of the loading styles, one second being 20 of them. */
@@ -138,7 +159,8 @@ class ScreensTest {
     }
 
     @Test fun windowOverPage() {
-        val page = Tab(900, "https://kedai.example/pesanan", "Pesanan").apply { home = false; painted = true; loading = true; progress = .6f }
+        // With an error, as a page in sight is otherwise given a view, which Robolectric cannot make.
+        val page = Tab(900, "https://kedai.example/pesanan", "Pesanan").apply { home = false; painted = true; loading = true; progress = .6f; error = "ujian" }
         val window = Tab(901, "", "Cari Kod Barang").apply { home = false; painted = true; opener = page; floating = true }
         ui.runOnIdle { Tabs.list += listOf(page, window); Tabs.select(window) }
         ui.onNodeWithText("Cari Kod Barang").assertExists()
@@ -152,7 +174,7 @@ class ScreensTest {
         // Left open when its window goes: the page must not hang on it.
         ui.runOnIdle { answer = "?"; Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.ALERT, "Siap", "") { answer = it }) }
         ui.waitForIdle()
-        ui.runOnIdle { page.error = "ujian"; Tabs.close(window, undo = false); assertEquals(null, answer); assertEquals(page, Tabs.current) }
+        ui.runOnIdle { Tabs.close(window, undo = false); assertEquals(null, answer); assertEquals(page, Tabs.current) }
         ui.onNodeWithText("Cari Kod Barang").assertDoesNotExist()
         ui.runOnIdle { Tabs.closeAll() }
     }
