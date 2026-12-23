@@ -22,6 +22,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -152,7 +156,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageArea(tab, p)
                 if (tab.home) Home(p, onSearch = { editing = true }, onStats = { go(Screen.STATS) }, onOpen = tab::load)
-                if (top == tab) Column(Modifier.align(Alignment.BottomCenter)) { Notices() }
+                if (top == tab) Column(Modifier.align(Alignment.BottomCenter)) { Notices(); UsualRow(tab) }
             }
             if (p.barAtBottom) bar()
             if (p.tabStrip == TabStrip.BOTTOM) Strip()
@@ -160,7 +164,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         if (top != tab) WindowLayer(top, p) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 PageArea(top, p)
-                Column(Modifier.align(Alignment.BottomCenter)) { Notices() }
+                Column(Modifier.align(Alignment.BottomCenter)) { Notices(); UsualRow(top) }
             }
         }
         if (editing) Edit(tab, p) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
@@ -386,6 +390,26 @@ private fun Notices() {
     }
     message?.let { Snackbar(Modifier.padding(12.dp)) { Text(it) } }
     if (closed != null) Snackbar(Modifier.padding(12.dp), action = { TextButton(Tabs::undoClose) { Text("Batal", color = MaterialTheme.colorScheme.inversePrimary) } }) { Text("Tab ditutup", maxLines = 1) }
+}
+
+/** What the user usually types in the field they are in. Beside the page's 123/ABC switch, and like it above the keyboard. */
+@Composable
+private fun UsualRow(tab: Tab) {
+    val usual = tab.usual?.takeIf { !tab.home } ?: return
+    val shown = usual.shown
+    if (shown.isEmpty()) return
+    val c = MaterialTheme.colorScheme
+    LazyRow(Modifier.fillMaxWidth().padding(end = 64.dp), contentPadding = PaddingValues(8.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(shown, key = { it }) { value ->
+            Surface(Modifier.animateItem(), CircleShape, c.primaryContainer, shadowElevation = 3.dp) {
+                Text(
+                    value, Modifier.combinedClickable(onClickLabel = "Isi", onLongClickLabel = "Buang cadangan", onLongClick = { usual.forget(value) }) { usual.pick(value) }
+                        .heightIn(min = 36.dp).widthIn(min = 52.dp, max = 240.dp).padding(16.dp, 8.dp),
+                    color = c.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall,
+                )
+            }
+        }
+    }
 }
 
 @Composable

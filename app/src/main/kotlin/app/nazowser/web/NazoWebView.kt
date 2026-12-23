@@ -200,7 +200,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         val config = JSONObject()
             .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
             .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
-            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("late", !scriptsSupported)
+            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("late", !scriptsSupported)
         return App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
     }
 
@@ -252,6 +252,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     fun dispose() {
         (parent as? ViewGroup)?.removeView(this)
         gone = true
+        tab.usual = null
         if (printing) return
         stopLoading()
         // Chromium holds back taps in every tab until a dialog is answered, and
@@ -292,7 +293,14 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
     private val world by lazy { WebViewCompat.getExecutionWorld(view, "nazowser") }
 
     fun install() {
-        // content.js takes the port away from the page; without it, no port.
+        // The scripts take the ports away from the page. On old WebViews the
+        // one for fields stays until the page is there; all a page can do with
+        // it is teach us words for itself.
+        val fields = Usual.Listener(view, tab)
+        if (has(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            if (isolated) WebViewCompat.addWebMessageListener(view, "nazoKeys", setOf("*"), world, fields)
+            else WebViewCompat.addWebMessageListener(view, "nazoKeys", setOf("*"), fields)
+        }
         if (!scriptsSupported) return
         if (isolated) WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), world, this)
         else WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), this)
@@ -398,6 +406,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.error = null
         tab.offline = false
         tab.media = null
+        tab.usual = null
         tab.view?.bridge?.forget()
         tab.resetCount()
     }

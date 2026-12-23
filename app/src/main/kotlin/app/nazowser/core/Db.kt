@@ -31,7 +31,7 @@ object Db {
     val formulas = MutableStateFlow<List<Formula>>(emptyList())
 
     fun init(context: Context) {
-        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 5) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 6) {
             override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
@@ -44,7 +44,7 @@ object Db {
                         "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
                         "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
                 )
-                onUpgrade(db, 1, 5)
+                onUpgrade(db, 1, 6)
                 listOf(
                     Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
                     Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
@@ -63,6 +63,7 @@ object Db {
                 ))
                 // Only where it is still as it came: the user may have made it their own.
                 if (old == 4) db.execSQL("UPDATE formulas SET text=? WHERE text=?", arrayOf(COTRA_WET, COTRA_WET_4))
+                if (old < 6) db.execSQL("CREATE TABLE inputs(site TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(site,field,value)) WITHOUT ROWID")
             }
         }
         io.execute { loadDials(); loadBookmarks(); loadFormulas() }
@@ -101,6 +102,25 @@ object Db {
         loadBookmarks()
     }
     fun unbookmark(url: String) = io.execute { db.delete("bookmarks", "url=?", arrayOf(url)); loadBookmarks() }
+
+    // What is typed into fields
+
+    fun learnInput(site: String, field: String, value: String) = io.execute { learnInput(site, field, value, System.currentTimeMillis()) }
+    fun learnInput(site: String, field: String, value: String, now: Long) = transaction {
+        db.execSQL("INSERT INTO inputs VALUES(?1,?2,?3,1,?4) ON CONFLICT(site,field,value) DO UPDATE SET n=n+1, last=?4", arrayOf<Any>(site, field, value, now))
+        // Names and remarks that differ each time must not push out the usual ones.
+        for (usual in 0..1) db.execSQL(
+            "DELETE FROM inputs WHERE site=?1 AND field=?2 AND (n>1)=?3 AND last<(SELECT last FROM inputs WHERE site=?1 AND field=?2 AND (n>1)=?3 ORDER BY last DESC LIMIT 1 OFFSET 39)",
+            arrayOf<Any>(site, field, usual),
+        )
+        db.execSQL("DELETE FROM inputs WHERE last<?1-CASE WHEN n>1 THEN 31536000000 ELSE 5184000000 END", arrayOf<Any>(now))
+    }
+    /** What was typed there at least twice; often and lately comes first. */
+    fun inputs(site: String, field: String, now: Long = System.currentTimeMillis()): List<String> =
+        db.rawQuery("SELECT value FROM inputs WHERE site=?1 AND field=?2 AND n>1 ORDER BY n/(1.0+(CAST(?3 AS INTEGER)-last)/1209600000.0) DESC, last DESC", arrayOf(site, field, "$now"))
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+    fun forgetInput(site: String, field: String, value: String) = io.execute { db.delete("inputs", "site=? AND field=? AND value=?", arrayOf(site, field, value)) }
+    fun clearInputs() = io.execute { db.delete("inputs", null, null) }
 
     // Speed dial
 

@@ -142,19 +142,20 @@ const work = `<!doctype html><meta charset=utf-8><title>Kerja</title><script>
 <input name="qty[1][20]" onchange="mi(this)"><input name="qty[1][21]" onchange="mi(this)"><input name=kos onchange="mf(this,2)">
 <input name=unit_price><input name=price_type><input name=grn_barcode autocapitalize=on><input name=remark><input name=u placeholder=Username>
 <input name=own inputmode=tel><input type=hidden name=a value=1><button name=cara value=csv>Eksport</button></form><iframe srcdoc="<p>resit</p>"></iframe>`;
-const desk = async (keyboard = true) => {
+const desk = async (keyboard = true, body = work, usual = true) => {
     const p = await (await browser.newContext({ hasTouch: true, viewport: { width: 400, height: 700 } })).newPage();
     const posts = [];
     p.on('pageerror', e => { throw e; });
     await p.route('**/*', r => {
         const q = r.request();
-        if (q.method() !== 'POST') return r.fulfill({ contentType: 'text/html', body: work });
+        if (q.method() !== 'POST') return r.fulfill({ contentType: 'text/html', body });
         posts.push(q.postData());
         // The first is the form itself, which the app takes over as a download.
         return posts.length === 1 ? r.fulfill({ status: 204 }) : r.fulfill({ contentType: 'text/csv', body: 'a,b\n1,2' });
     });
-    await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => sent.push(JSON.parse(m)) }; globalThis.nazo = port;`);
-    for (const n of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: js(n).replace('/*CONFIG*/{}', JSON.stringify({ keyboard })) });
+    await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => sent.push(JSON.parse(m)) }; globalThis.nazo = port;
+        globalThis.keys = { sent: [], postMessage: m => keys.sent.push(JSON.parse(m)) }; globalThis.nazoKeys = keys;`);
+    for (const n of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: js(n).replace('/*CONFIG*/{}', JSON.stringify({ keyboard, usual })) });
     await p.goto('https://kerja.example/');
     return { p, posts };
 };
@@ -222,6 +223,82 @@ Object.assign(checks, {
         // Forms sent by script fire no event of their own.
         await p.evaluate(() => { sent.length = 0; f.submit(); });
         await p.waitForFunction(() => sent.some(m => m.t === 'form'));
+    },
+});
+
+const fields = `<!doctype html><meta charset=utf-8><style>input{display:block}</style><script>sah = [];</script><form action="/simpan" onsubmit="return false">
+<input name="catatan[7]" onchange="sah.push(this.value)"><input name="catatan[8]"><input name=do_no><input name=qty><input name=u placeholder=Username>
+<input type=password name=p1><input name=p2 placeholder="Kata laluan"><input name=pin><input name=x1 autocomplete=cc-number><input name=x2 autocomplete=one-time-code>
+<input name=x3 style="-webkit-text-security:disc"><input name=x4 readonly value=a><input type=search name=x5><input type=number name=x6><textarea name=sebab></textarea>
+<label>Alamat hantar <input></label><input name=cepat onkeydown="if (event.key === 'Enter') this.value = ''"></form>`;
+const learnt = p => p.evaluate(() => keys.sent.filter(m => m.t === 'learn').map(m => [ m.key, m.value ]));
+const write = async (p, name, text) => { await p.focus(`[name="${name}"]`); await p.evaluate(() => { if (!document.activeElement.readOnly) document.activeElement.value = ''; }); await p.keyboard.type(text); await p.evaluate(() => document.activeElement.blur()); };
+const answer = (p, m) => p.evaluate(m => keys.onmessage({ data: JSON.stringify({ ...m, id: m.id ?? keys.sent.findLast(s => s.t === 'at').id }) }), m);
+Object.assign(checks, {
+    async 'what is typed is learnt for the field, once each time'() {
+        const { p } = await desk(true, fields);
+        assert.equal(await p.evaluate(() => typeof nazoKeys), 'undefined', 'the page must not get the port');
+        await write(p, 'catatan[7]', '-');
+        await write(p, 'catatan[8]', ' tiada stok ');
+        await write(p, 'sebab', 'rosak');
+        await p.focus('label input'); await p.keyboard.type('Gudang 2');
+        // Emptied by the page on Enter, and not counted again on leaving.
+        await p.focus('[name=cepat]'); await p.keyboard.type('ok'); await p.keyboard.press('Enter');
+        await p.focus('[name=u]'); await p.keyboard.type('ali'); await p.keyboard.press('Enter');
+        await p.evaluate(() => document.activeElement.blur());
+        assert.deepEqual(await learnt(p), [ [ 'catatan[#]', '-' ], [ 'catatan[#]', 'tiada stok' ], [ 'sebab', 'rosak' ], [ 'Alamat hantar', 'Gudang 2' ], [ 'cepat', 'ok' ], [ 'u', 'ali' ] ]);
+        // Only looked at, or filled in by the page itself.
+        await p.evaluate(() => { keys.sent.length = 0; const e = document.querySelector('[name=sebab]'); e.focus(); e.value = 'laman'; e.dispatchEvent(new Event('input', { bubbles: true })); e.blur(); });
+        assert.deepEqual(await learnt(p), []);
+    },
+    async 'secrets, codes and amounts are never learnt, a dash there is'() {
+        const { p } = await desk(true, fields);
+        for (const n of [ 'p1', 'p2', 'pin', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6' ]) await write(p, n, '4821');
+        assert.deepEqual(await p.evaluate(() => keys.sent), []);
+        // Shown in clear by the page, before or after it was typed.
+        await p.evaluate(() => { document.querySelector('[name=p1]').type = 'text'; });
+        await write(p, 'p1', 'rahsia');
+        assert.deepEqual(await p.evaluate(() => keys.sent), []);
+        await write(p, 'do_no', 'DO-1123');
+        await write(p, 'qty', '12');
+        await write(p, 'sebab', '4111 1111 1111 1111');
+        await write(p, 'sebab', '900101-14-5566');
+        assert.deepEqual(await learnt(p), []);
+        await write(p, 'do_no', '-');
+        assert.deepEqual(await learnt(p), [ [ 'do_no', '-' ] ]);
+    },
+    async 'a picked text goes in as if typed'() {
+        const { p } = await desk(true, fields);
+        await p.focus('[name="catatan[7]"]');
+        await p.keyboard.type('t');
+        // Nothing of what is typed is told before there is something to offer.
+        assert.deepEqual(await p.evaluate(() => keys.sent.map(m => m.t)), [ 'at' ]);
+        await answer(p, { t: 'known' });
+        assert.deepEqual(await p.evaluate(() => { const { t, text, typed } = keys.sent.at(-1); return { t, text, typed }; }), { t: 'text', text: 't', typed: true });
+        await answer(p, { t: 'fill', text: '-', id: 'lama' });
+        assert.equal(await p.evaluate(() => document.activeElement.value), 't', 'an answer for another field');
+        await answer(p, { t: 'fill', text: 'tiada stok' });
+        assert.deepEqual(await p.evaluate(() => [ document.activeElement.name, document.activeElement.value ]), [ 'catatan[7]', 'tiada stok' ]);
+        await p.evaluate(() => document.activeElement.blur());
+        assert.deepEqual(await p.evaluate(() => sah), [ 'tiada stok' ]);
+        assert.deepEqual(await learnt(p), [ [ 'catatan[#]', 'tiada stok' ] ]);
+        assert.equal(await p.evaluate(() => keys.sent.at(-1).t), 'gone');
+    },
+    async 'learning can be turned off, and works without the number pad'() {
+        const off = await desk(true, fields, false);
+        await write(off.p, 'sebab', '-');
+        assert.deepEqual(await off.p.evaluate(() => [ keys.sent, typeof nazoKeys ]), [ [], 'undefined' ]);
+        const { p } = await desk(false, fields);
+        await write(p, 'sebab', '-');
+        assert.deepEqual(await learnt(p), [ [ 'sebab', '-' ] ]);
+    },
+    async 'a scan is typed in full while there are suggestions'() {
+        const { p } = await desk(true, fields);
+        await p.focus('[name=cepat]');
+        await answer(p, { t: 'known' });
+        await p.evaluate(() => { dapat = ''; document.querySelector('[name=cepat]').addEventListener('keydown', e => { if (e.key === 'Enter') dapat = e.target.value; }, true); });
+        await p.keyboard.type('0012345678905'); await p.keyboard.press('Enter');
+        assert.equal(await p.evaluate(() => dapat), '0012345678905');
     },
 });
 

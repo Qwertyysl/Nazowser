@@ -2,9 +2,13 @@
 // most business systems, and keeps what a scanner types as it was scanned.
 // A small button by the keyboard switches between the pad and the letters;
 // the choice is kept for that field.
+// Also tells the app what the user types again and again in a field, and puts
+// in what they pick. The app keeps it and shows it; the page never gets a list.
 (() => {
     const config = /*CONFIG*/{};
-    if (!config.keyboard || document.documentElement?.hasAttribute('data-nazo-keys')) return;
+    const port = globalThis.nazoKeys;
+    try { delete globalThis.nazoKeys; } catch {}
+    if (document.documentElement?.hasAttribute('data-nazo-keys')) return;
 
     // What the page itself does with the value is the best evidence.
     const decimals = /\b(?:mfz?|float|parseFloat|round2?|toFixed|number_format|positive_check)\s*\(/i;
@@ -100,13 +104,113 @@
     };
     const hide = () => { field = null; host?.remove(); };
 
-    // Before the focus arrives where possible, so the right keyboard is first.
-    document.addEventListener('pointerdown', e => { if (e.target instanceof HTMLInputElement) prepare(e.target); }, true);
-    document.addEventListener('focusin', e => {
-        const r = prepare(e.target);
-        if (r?.offer) show(e.target, r.mode); else hide();
-    }, true);
-    document.addEventListener('focusout', hide, true);
-    if (document.activeElement instanceof HTMLInputElement) prepare(document.activeElement);
+    if (config.keyboard) {
+        // Before the focus arrives where possible, so the right keyboard is first.
+        document.addEventListener('pointerdown', e => { if (e.target instanceof HTMLInputElement) prepare(e.target); }, true);
+        document.addEventListener('focusin', e => {
+            const r = prepare(e.target);
+            if (r?.offer) show(e.target, r.mode); else hide();
+        }, true);
+        document.addEventListener('focusout', hide, true);
+        if (document.activeElement instanceof HTMLInputElement) prepare(document.activeElement);
+    }
+
+    // ---- What is usually typed here --------------------------------------
+
+    const secrets = [ 'pass', 'pin', 'otp', 'tac', 'card', 'kad', 'csc', 'ic', 'nric', 'mykad', 'passport', 'pasport', 'ssn', 'secret', 'token', 'captcha' ];
+    const secret = /passw|passcode|passphrase|pwd|laluan|cvv|cvc|one-?time|creditcard|cardn/i;
+    // Once a password, always one: pages turn the type to text to show it.
+    const hidden = new WeakSet();
+    const labels = e => [ ...(e.labels ?? []) ].map(l => l.textContent.trim()).filter(t => t && t.length < 40).join(' ');
+    const hints = e => [ e.name, e.id, e.placeholder, e.getAttribute('aria-label'), labels(e) ].join(' ');
+    const usable = e => {
+        if (e instanceof HTMLInputElement) {
+            if (e.type === 'password') hidden.add(e);
+            if (hidden.has(e) || !/^(?:text|email|url|tel)$/.test(e.type)) return false;
+        } else if (!(e instanceof HTMLTextAreaElement)) return false;
+        if (e.readOnly || e.disabled) return false;
+        if (/\bcc-|one-time-code|password/.test(e.getAttribute('autocomplete') ?? '')) return false;
+        if ((getComputedStyle(e).webkitTextSecurity || 'none') !== 'none') return false;
+        const text = hints(e);
+        return !secret.test(text) && !some(words(text), secrets);
+    };
+    const named = e => (e.name || labels(e) || e.getAttribute('aria-label') || e.placeholder || e.id || '').trim().replace(/\d+/g, '#').slice(0, 80);
+    // Codes and amounts differ each time, and a wrong one is easily tapped.
+    // Only what stands for "none" is worth offering there: "-", "tiada".
+    const numbered = [ 'do', 'po', 'inv', 'ref', 'rujukan' ];
+    const exact = e => {
+        const r = look(e);
+        if (some(words(hints(e)), numbered)) return true;
+        return r ? r.code || r.mode !== 'text' : e.type === 'tel' || /numeric|decimal|tel/.test(e.inputMode) || some(words(hints(e)), codes);
+    };
+    const worth = (e, value) => {
+        if (!value || value.length > 100 || /[\r\n]/.test(value)) return false;
+        const digits = value.replace(/[\s-]/g, '');
+        // Cards, identity cards, accounts.
+        if (/^\d{9,}$/.test(digits)) return false;
+        return !(/\d/.test(value) && (e.maxLength === 1 || exact(e)));
+    };
+
+    if (port && config.usual) {
+        let now = null, count = 0;
+        const send = m => port.postMessage(JSON.stringify({ ...m, id: now.id }));
+        const tell = () => { if (now.known) send({ t: 'text', text: now.e.value.slice(0, 101), typed: now.typed }); };
+        const learn = () => {
+            if (!now?.edited) return;
+            now.edited = false;
+            const value = now.e.value.trim();
+            if (usable(now.e) && worth(now.e, value)) send({ t: 'learn', key: now.key, value });
+        };
+        const leave = () => {
+            if (!now) return;
+            learn();
+            send({ t: 'gone' });
+            now = null;
+        };
+        const enter = e => {
+            if (now?.e === e) return;
+            leave();
+            if (!usable(e)) return;
+            const key = named(e);
+            if (!key) return;
+            now = { e, key, id: `${Math.random()}/${++count}`, known: false, typed: false, edited: false };
+            send({ t: 'at', key });
+        };
+        // The app shows its row at the foot of the page, by the switch above.
+        const clear = () => {
+            if (!now?.known) return;
+            const v = visualViewport, at = now.e.getBoundingClientRect();
+            if (at.bottom > v.offsetTop + v.height - 48 * Math.max(1, v.width / screen.width)) now.e.scrollIntoView({ block: 'center' });
+        };
+        const fill = text => {
+            const { e } = now;
+            if (document.activeElement !== e) e.focus();
+            // As typing does, so that the page takes notice.
+            e.select();
+            if (!document.execCommand('insertText', false, text)) return;
+            now.edited = true;
+            now.typed = true;
+            tell();
+        };
+        window.addEventListener('pointerdown', e => { if (e.target?.type === 'password') hidden.add(e.target); }, true);
+        window.addEventListener('focusin', e => enter(e.target), true);
+        window.addEventListener('focusout', leave, true);
+        window.addEventListener('input', e => {
+            if (!e.isTrusted || e.target !== now?.e) return;
+            now.edited = now.typed = true;
+            tell();
+        }, true);
+        // Before the page's own handlers, which may empty the field.
+        window.addEventListener('keydown', e => { if (e.key === 'Enter' && e.isTrusted) learn(); }, true);
+        window.addEventListener('submit', learn, true);
+        window.addEventListener('pagehide', leave);
+        visualViewport?.addEventListener('resize', clear);
+        port.onmessage = e => {
+            const m = JSON.parse(e.data);
+            if (!now || m.id !== now.id) return;
+            if (m.t === 'known') { now.known = true; tell(); clear(); } else if (m.t === 'fill') fill(m.text);
+        };
+        if (document.activeElement) enter(document.activeElement);
+    }
     if (config.late) document.documentElement.setAttribute('data-nazo-keys', '');
 })();

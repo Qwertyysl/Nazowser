@@ -245,6 +245,7 @@ private fun Download(p: Prefs) = Card {
 private fun Work(p: Prefs) {
     Card {
         Toggle("Papan nombor automatik", "Ruang kuantiti dan harga terus keluar papan nombor. Butang 123/ABC di tepi untuk tukar", p.smartKeyboard) { Settings.update { copy(smartKeyboard = it) } }
+        Toggle("Ingat apa yang selalu ditaip", "Teks yang dah diisi dua kali di ruang sama keluar sebagai cadangan. Tekan lama untuk buang. Kata laluan, PIN dan nombor kad tak disimpan", p.usual) { Settings.update { copy(usual = it) } }
         Toggle("Kalkulator di tepi skrin", "Slaid ke kiri untuk buka", p.calculator) { Settings.update { copy(calculator = it) } }
     }
     if (p.popups.isNotEmpty()) Card {
@@ -345,18 +346,20 @@ private fun ClearDialog(onClose: () -> Unit) {
     var history by remember { mutableStateOf(true) }
     var cookies by remember { mutableStateOf(false) }
     var cache by remember { mutableStateOf(true) }
+    var inputs by remember { mutableStateOf(false) }
     AlertDialog(
         onClose, title = { Text("Padam data pelayaran") },
         confirmButton = {
             Button({
                 if (history) Db.clearHistory()
+                if (inputs) { Db.clearInputs(); Tabs.list.forEach { it.usual = null } }
                 if (cookies) { CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }
                 if (cache) {
                     (Tabs.list.firstNotNullOfOrNull { it.view } ?: android.webkit.WebView(context)).clearCache(true)
                     Db.io.execute { File(context.cacheDir, "images").listFiles()?.forEach { it.delete() } }
                 }
                 onClose()
-            }, enabled = history || cookies || cache) { Text("Padam") }
+            }, enabled = history || inputs || cookies || cache) { Text("Padam") }
         },
         dismissButton = { TextButton(onClose) { Text("Batal") } },
         text = {
@@ -365,6 +368,7 @@ private fun ClearDialog(onClose: () -> Unit) {
                 fun row(text: String, on: Boolean, set: (Boolean) -> Unit) =
                     Row(Modifier.fillMaxWidth().clickable { set(!on) }, verticalAlignment = Alignment.CenterVertically) { Checkbox(on, set); Text(text) }
                 row("Sejarah", history) { history = it }
+                row("Teks yang selalu ditaip", inputs) { inputs = it }
                 row("Kuki dan data laman (akan log keluar)", cookies) { cookies = it }
                 row("Gambar dan fail cache", cache) { cache = it }
             }

@@ -74,7 +74,7 @@ object Tabs {
         // Scripts are fixed when a page view is made, so settings that change
         // them need new ones.
         scope.launch {
-            Settings.flow.map { p -> listOf(p.blocking, p.allowed, p.skipCategories.isEmpty(), p.background, p.hardwareVideo, p.saver, p.darkPages, p.smartKeyboard) }
+            Settings.flow.map { p -> listOf(p.blocking, p.allowed, p.skipCategories.isEmpty(), p.background, p.hardwareVideo, p.saver, p.darkPages, p.smartKeyboard, p.usual) }
                 .distinctUntilChanged().drop(1).collect {
                     list.filter { it != current && it.media?.playing != true }.forEach(::sleep)
                     current.view?.refresh()

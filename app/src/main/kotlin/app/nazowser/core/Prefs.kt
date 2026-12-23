@@ -51,6 +51,8 @@ data class Prefs(
     val startPage: String = "",
     /** Number pad for number fields that do not say they are. */
     val smartKeyboard: Boolean = true,
+    /** Learn what is typed again and again in a field, and offer it there. */
+    val usual: Boolean = true,
     /** Hosts that may open windows by themselves. */
     val popups: Set<String> = emptySet(),
     /** The calculator's handle at the edge. */
@@ -94,6 +96,7 @@ object Settings {
             start = enum("start", if (store.getBoolean("restoreTabs", true)) d.start else Start.HOME),
             startPage = store.getString("startPage", null).orEmpty(),
             smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
+            usual = store.getBoolean("usual", d.usual),
             popups = strings("popups", d.popups),
             calculator = store.getBoolean("calculator", d.calculator),
         )
@@ -129,6 +132,7 @@ object Settings {
             putString("start", p.start.name)
             putString("startPage", p.startPage)
             putBoolean("smartKeyboard", p.smartKeyboard)
+            putBoolean("usual", p.usual)
             putStringSet("popups", p.popups)
             putBoolean("calculator", p.calculator)
         }

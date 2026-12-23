@@ -52,6 +52,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var lastUsed = 0L
 
     var view: NazoWebView? by mutableStateOf(null)
+    /** For the field the user is in, when they have typed the same there before. */
+    var usual by mutableStateOf<Usual?>(null)
     var saved: Bundle? = null
 
     /** Same as [url], readable from WebView's background threads. */

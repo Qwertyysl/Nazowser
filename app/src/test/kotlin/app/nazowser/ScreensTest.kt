@@ -46,6 +46,7 @@ import app.nazowser.core.TabStrip
 import app.nazowser.core.Theme
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
+import app.nazowser.web.Usual
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
@@ -177,6 +178,45 @@ class ScreensTest {
         ui.runOnIdle { Tabs.close(window, undo = false); assertEquals(null, answer); assertEquals(page, Tabs.current) }
         ui.onNodeWithText("Cari Kod Barang").assertDoesNotExist()
         ui.runOnIdle { Tabs.closeAll() }
+    }
+
+    @Test fun usualWords() {
+        val site = "https://kerja.example"
+        val day = 86_400_000L
+        val now = 1_000 * day
+        fun learn(value: String, times: Int, ago: Int) = repeat(times) { Db.learnInput(site, "catatan", value, now - ago * day) }
+        learn("lama dulu", 6, 200)
+        learn("-", 5, 1)
+        learn("tiada stok", 3, 0)
+        learn("sekali", 1, 0)
+        assertEquals(listOf("-", "tiada stok", "lama dulu"), Db.inputs(site, "catatan", now))
+        assertEquals(emptyList<String>(), Db.inputs("https://lain.example", "catatan", now))
+        assertEquals(emptyList<String>(), Db.inputs(site, "sebab", now))
+        // Many that differ do not push out the usual ones, nor pile up.
+        for (i in 1..100) Db.learnInput(site, "catatan", "nama $i", now + i)
+        assertEquals(3, Db.inputs(site, "catatan", now).size)
+        assertTrue(Db.query("SELECT count(*) FROM inputs") { it.getInt(0) }.single() < 50)
+
+        val all = Db.inputs(site, "catatan", now)
+        assertEquals(all, Usual.matching(all, "", false))
+        assertEquals("what the page had put there", all, Usual.matching(all, "0", false))
+        assertEquals(listOf("tiada stok"), Usual.matching(all, "Ti", true))
+        assertEquals("already in", emptyList<String>(), Usual.matching(all, "-", true))
+
+        val usual = Usual(site, "catatan", "1", null, all + "Dihantar balik kepada pembekal kerana rosak dalam perjalanan")
+        val page = Tab(910, "https://kerja.example/terima", "Terima barang").apply { home = false; painted = true; error = "ujian"; this.usual = usual }
+        ui.runOnIdle { Tabs.list += page; Tabs.select(page) }
+        ui.onNodeWithText("tiada stok").assertDoesNotExist()
+        ui.runOnIdle { usual.typed("", false) }
+        ui.onNodeWithText("-").assertExists()
+        shot("usual")
+        ui.onNodeWithText("tiada stok").performTouchInput { longClick() }
+        ui.waitForIdle()
+        ui.onNodeWithText("tiada stok").assertDoesNotExist()
+        Db.io.submit {}.get()
+        assertEquals(listOf("-", "lama dulu"), Db.inputs(site, "catatan", now))
+        ui.runOnIdle { Prompts.message.value = null; Tabs.closeAll() }
+        Db.clearInputs()
     }
 
     @Test fun downloadNotice() {
