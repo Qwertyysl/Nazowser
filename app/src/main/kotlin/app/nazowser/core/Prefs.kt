@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 enum class Saver(val imageWidth: Int, val videoHeight: Int) { OFF(0, 0), BALANCED(1080, 720), MAX(720, 480) }
 enum class Theme { SYSTEM, LIGHT, DARK, BLACK }
 enum class TabStrip { TOP, BOTTOM, HIDDEN }
+/** How a loading page shows in its address. */
+enum class Loading { FADE, SHINE, FRAME, AURORA, LINE }
 enum class DialSize(val dp: Int) { MEDIUM(64), LARGE(80), HUGE(104) }
 enum class Search(val label: String, val url: String) {
     GOOGLE("Google", "https://www.google.com/search?q="),
@@ -42,6 +44,7 @@ data class Prefs(
     val barAtBottom: Boolean = false,
     val tabStrip: TabStrip = TabStrip.HIDDEN,
     val dialSize: DialSize = DialSize.LARGE,
+    val loading: Loading = Loading.FADE,
     val restoreTabs: Boolean = true,
     /** Number pad for number fields that do not say they are. */
     val smartKeyboard: Boolean = true,
@@ -83,6 +86,7 @@ object Settings {
             barAtBottom = store.getBoolean("barAtBottom", d.barAtBottom),
             tabStrip = enum("tabStrip", d.tabStrip),
             dialSize = enum("dialSize", d.dialSize),
+            loading = enum("loading", d.loading),
             restoreTabs = store.getBoolean("restoreTabs", d.restoreTabs),
             smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
             popups = strings("popups", d.popups),
@@ -116,6 +120,7 @@ object Settings {
             putBoolean("barAtBottom", p.barAtBottom)
             putString("tabStrip", p.tabStrip.name)
             putString("dialSize", p.dialSize.name)
+            putString("loading", p.loading.name)
             putBoolean("restoreTabs", p.restoreTabs)
             putBoolean("smartKeyboard", p.smartKeyboard)
             putStringSet("popups", p.popups)

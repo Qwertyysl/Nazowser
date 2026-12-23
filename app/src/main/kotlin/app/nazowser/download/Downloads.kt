@@ -93,7 +93,7 @@ object Downloads {
         }
         val offer = Offer(url, fileName(url, disposition, type), type, length, headers, tab)
         if (Settings.now.askDownload) Prompts.download.value = offer
-        else { start(offer, offer.name, Settings.now.connections); Prompts.message.value = "Muat turun: ${offer.name}" }
+        else start(offer, offer.name, Settings.now.connections)
     }
 
     fun fileName(url: String, disposition: String?, mime: String): String {
@@ -106,6 +106,7 @@ object Downloads {
     fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').take(150).ifEmpty { "download" }
 
     fun start(offer: Offer, name: String, connections: Int) {
+        Prompts.notice.value = Prompts.Notice(clean(name), done = false)
         scope.launch {
             val v = ContentValues().apply {
                 put("url", offer.url); put("name", clean(name)); put("mime", offer.mime); put("file", ""); put("headers", JSONObject(offer.headers).toString())
@@ -211,6 +212,7 @@ object Downloads {
                 publish(d.file)
                 Native.removeDownload(d.id)
                 change(d.id) { live.copy(state = State.DONE, speed = 0, active = 0, error = null, total = done, segments = emptyList()) }
+                Prompts.notice.value = Prompts.Notice(live.name, done = true)
                 get(d.id)?.let { DownloadService.finished(it) }
             }
             "paused" -> { change(d.id) { live.copy(state = State.PAUSED, speed = 0, active = 0) } }
@@ -333,7 +335,7 @@ object Downloads {
     fun fromForm(bridge: Bridge, url: String, disposition: String?, mime: String?) {
         val type = mime?.substringBefore(';')?.trim().orEmpty()
         val name = fileName(url, disposition, type)
-        Prompts.message.value = "Muat turun: $name"
+        Prompts.notice.value = Prompts.Notice(name, done = false)
         fromPage(name, type) { token -> bridge.resend(JSONObject().put("t", "resend").put("token", token).toString()) }
     }
 
@@ -382,6 +384,6 @@ object Downloads {
         }
         val id = Db.db.insert("downloads", null, v)
         state.update { listOf(Download(id, "", name, mime, uri.toString(), "{}", 1, size, size, 0, 0, State.DONE, null, v.getAsLong("time"))) + it }
-        Prompts.message.value = "Disimpan: $name"
+        Prompts.notice.value = Prompts.Notice(name, done = true)
     }
 }

@@ -71,6 +71,6 @@ class CalcTest {
         assertTrue(Calc.leftoverOf("Baki  Kotak", "kotak") && !Calc.leftoverOf("baki kotak", "kotak besar"))
         assertEquals("1", this.of("baki(7, 2)"))
         val both = "a = x / 5\nb = y / 10\nc = a + y"
-        assertEquals(listOf(0, 1), listOf("x", "Y").map { Calc.resultOf(both, it) })
+        assertEquals(listOf(listOf(0, 2), listOf(1, 2)), listOf("x", "Y").map { Calc.resultsOf(both, it) })
     }
 }

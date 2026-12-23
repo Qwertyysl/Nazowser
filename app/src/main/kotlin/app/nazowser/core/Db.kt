@@ -15,6 +15,11 @@ data class Formula(val id: Long, val name: String, val text: String)
 data class SavedTab(val id: Long, val url: String, val title: String)
 
 /** History, bookmarks, speed dial, open tabs and counts. */
+/** What to key in, and how many packs there are to count by hand. */
+private const val COTRA_WET = "single pack = bil single pack / 5\nfizikal single pack = bil single pack / 50\ntwinpack = bil twinpack / 10\nfizikal twinpack = bil twinpack / 50\n" +
+    "baki single pack = baki(bil single pack, 5)\nbaki fizikal single pack = baki(bil single pack, 50)\nbaki twinpack = baki(bil twinpack, 10)\nbaki fizikal twinpack = baki(bil twinpack, 50)"
+private const val COTRA_WET_4 = "single pack = bil single pack / 5\ntwinpack = bil twinpack / 10\nbaki single pack = baki(bil single pack, 5)\nbaki twinpack = baki(bil twinpack, 10)"
+
 object Db {
     private lateinit var helper: SQLiteOpenHelper
     val db: SQLiteDatabase get() = helper.writableDatabase
@@ -26,7 +31,7 @@ object Db {
     val formulas = MutableStateFlow<List<Formula>>(emptyList())
 
     fun init(context: Context) {
-        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 4) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 5) {
             override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
@@ -39,7 +44,7 @@ object Db {
                         "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
                         "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
                 )
-                onUpgrade(db, 1, 4)
+                onUpgrade(db, 1, 5)
                 listOf(
                     Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
                     Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
@@ -54,8 +59,10 @@ object Db {
                 if (old < 3) db.execSQL("CREATE TABLE formulas(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, text TEXT NOT NULL)")
                 // The supplier bills pieces, the shop keys in packs.
                 if (old < 4) db.execSQL("INSERT INTO formulas(name,text) SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM formulas WHERE name=?1 COLLATE NOCASE)", arrayOf(
-                    "Cotra Wet", "single pack = bil single pack / 5\ntwinpack = bil twinpack / 10\nbaki single pack = baki(bil single pack, 5)\nbaki twinpack = baki(bil twinpack, 10)",
+                    "Cotra Wet", COTRA_WET,
                 ))
+                // Only where it is still as it came: the user may have made it their own.
+                if (old == 4) db.execSQL("UPDATE formulas SET text=? WHERE text=?", arrayOf(COTRA_WET, COTRA_WET_4))
             }
         }
         io.execute { loadDials(); loadBookmarks(); loadFormulas() }

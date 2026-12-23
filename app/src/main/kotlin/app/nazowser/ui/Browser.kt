@@ -40,14 +40,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
@@ -55,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,7 +104,7 @@ enum class Screen { PAGE, TABS, DOWNLOADS, SETTINGS, DNS, BOOKMARKS, HISTORY, ST
 
 @Composable
 fun Browser(p: Prefs, screen: Screen, go: (Screen) -> Unit) {
-    val back = { go(if (screen == Screen.DNS) Screen.SETTINGS else Screen.PAGE) }
+    val back = { go(if (screen == Screen.DNS || screen == Screen.STATS && SettingsPart.open != null) Screen.SETTINGS else Screen.PAGE) }
     BackHandler(screen != Screen.PAGE, back)
     AnimatedContent(screen, transitionSpec = { (fadeIn() + slideInVertically { it / 24 }) togetherWith fadeOut() }, label = "screen") { s ->
         when (s) {
@@ -125,7 +122,11 @@ fun Browser(p: Prefs, screen: Screen, go: (Screen) -> Unit) {
 
 @Composable
 private fun Page(p: Prefs, go: (Screen) -> Unit) {
-    val tab = Tabs.current
+    val top = Tabs.current
+    // What the bar is about: the page under any windows it opened.
+    val tab = Tabs.front.last()
+    // Settings start over once they are left for the page.
+    LaunchedEffect(Unit) { SettingsPart.open = null }
     var editing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var shield by remember { mutableStateOf(false) }
@@ -134,9 +135,9 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
     BackHandler {
         when {
             editing -> editing = false
-            finding -> { finding = false; tab.view?.clearMatches() }
-            CalcState.open && tab.fullscreen == null -> CalcState.open = false
-            !tab.back() -> leave.moveTaskToBack(true)
+            finding && top == tab -> { finding = false; tab.view?.clearMatches() }
+            CalcState.open && top.fullscreen == null -> CalcState.open = false
+            !top.back() -> leave.moveTaskToBack(true)
         }
     }
 
@@ -149,23 +150,28 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             if (p.tabStrip == TabStrip.TOP) Strip()
             if (!p.barAtBottom) bar()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (!tab.home) PageView(tab)
+                if (!tab.home) PageArea(tab, p)
                 if (tab.home) Home(p, onSearch = { editing = true }, onStats = { go(Screen.STATS) }, onOpen = tab::load)
-                val error = tab.error
-                if (error != null && !tab.home) Trouble(tab, error, p)
-                else if (!tab.painted && !tab.home) Waiting(tab)
-                if (tab.loading && !tab.home) LinearProgressIndicator({ tab.progress.coerceAtLeast(.08f) }, Modifier.fillMaxWidth().align(if (p.barAtBottom) Alignment.BottomCenter else Alignment.TopCenter))
-                Column(Modifier.align(Alignment.BottomCenter)) { Notices() }
+                if (top == tab) Column(Modifier.align(Alignment.BottomCenter)) { Notices() }
             }
             if (p.barAtBottom) bar()
             if (p.tabStrip == TabStrip.BOTTOM) Strip()
         }
+        if (top != tab) WindowLayer(top, p) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                PageArea(top, p)
+                Column(Modifier.align(Alignment.BottomCenter)) { Notices() }
+            }
+        }
         if (editing) Edit(tab, p) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
-        tab.fullscreen?.let { v ->
+        top.fullscreen?.let { v ->
             AndroidView({ c -> FrameLayout(c).apply { setBackgroundColor(android.graphics.Color.BLACK); (v.parent as? ViewGroup)?.removeView(v); addView(v) } }, Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
         }
     }
-    if (tab.fullscreen == null && !editing) CalcOverlay(p.calculator)
+    if (top.fullscreen == null && !editing) {
+        CalcOverlay(p.calculator)
+        DownloadNotice(p.barAtBottom) { go(Screen.DOWNLOADS) }
+    }
     if (menu) Menu(tab, onFind = { finding = true }, go = go) { menu = false }
     if (shield) ShieldSheet(tab, p, { go(Screen.STATS) }) { shield = false }
 }
@@ -175,6 +181,14 @@ var typing = false; private set
 
 @Composable
 private fun Typing() = DisposableEffect(Unit) { typing = true; onDispose { typing = false } }
+
+/** A tab's page, or what there is to say about it. */
+@Composable
+private fun PageArea(tab: Tab, p: Prefs) {
+    PageView(tab)
+    val error = tab.error
+    if (error != null) Trouble(tab, error, p) else if (!tab.painted) Waiting(tab)
+}
 
 /** Hosts whichever tab's page is current; the views outlive this. */
 @Composable
@@ -198,7 +212,7 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onShield: () -> U
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (tab.home) Action(Icons.Star, "Penanda dan sejarah", onClick = onBookmarks) else Action(Icons.Home, "Laman utama", onClick = tab::goHome)
         Row(
-            Modifier.weight(1f).height(42.dp).clip(CircleShape).background(c.surfaceContainerHigh).clickable(onClickLabel = "Ubah alamat", onClick = onEdit),
+            Modifier.weight(1f).height(42.dp).clip(CircleShape).background(c.surfaceContainerHigh).loading(p.loading, tab.loading && !tab.home, tab.progress).clickable(onClickLabel = "Ubah alamat", onClick = onEdit),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -220,7 +234,7 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onShield: () -> U
                 Text(if (Tabs.list.size > 99) "∞" else "${Tabs.list.size}", style = MaterialTheme.typography.labelSmall)
             }
         }
-        Action(Icons.More, "Menu", onClick = onMenu)
+        MenuButton(onMenu)
     }
 }
 
@@ -288,7 +302,7 @@ private fun Waiting(tab: Tab) = Surface(Modifier.fillMaxSize()) {
     var stage by remember(tab, tab.loading) { mutableIntStateOf(0) }
     LaunchedEffect(tab, tab.loading) { delay(700); stage = 1; delay(12_000); stage = 2 }
     if (stage > 0) Column(Modifier.padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        if (tab.loading) CircularProgressIndicator(Modifier.padding(bottom = 20.dp))
+        if (tab.loading) LoadingIndicator(Modifier.padding(bottom = 20.dp).size(64.dp))
         Text(hostOf(tab.url), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             if (!tab.loading) "Laman belum dimuat" else if (stage == 1) "Menunggu laman menjawab…" else "Laman ini lambat menjawab. Semak talian kau, atau cuba lagi.",
@@ -324,51 +338,9 @@ private fun Trouble(tab: Tab, error: String, p: Prefs) = Surface(Modifier.fillMa
 }
 
 @Composable
-private fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val bookmarks by Db.bookmarks.collectAsState()
-    val marked = bookmarks.any { it.url == tab.url }
-    val web = !tab.home && tab.url.startsWith("http")
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.SpaceBetween) {
-            Action(Icons.Back, "Undur", !tab.home) { tab.back(); onClose() }
-            Action(Icons.Forward, "Maju", tab.canForward || tab.home && tab.url.isNotEmpty()) { tab.forward(); onClose() }
-            Action(if (marked) Icons.Star else Icons.StarOff, if (marked) "Buang penanda" else "Tanda laman", web) { if (marked) Db.unbookmark(tab.url) else Db.bookmark(tab.url, tab.title) }
-            Action(Icons.Share, "Kongsi", web) { context.shareText(tab.url); onClose() }
-            Action(Icons.Refresh, "Muat semula", web) { tab.reload(); onClose() }
-        }
-        @Composable
-        fun item(icon: ImageVector, text: String, enabled: Boolean = true, trailing: String? = null, run: () -> Unit) {
-            if (enabled) Row(Modifier.fillMaxWidth().clickable { onClose(); run() }.padding(24.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(text, Modifier.weight(1f).padding(start = 20.dp))
-                if (trailing != null) Text(trailing, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-        val downloads by Downloads.list.collectAsState()
-        val busy = downloads.count { it.busy }
-        item(Icons.Add, "Tab baru") { Tabs.open() }
-        item(Icons.Download, "Muat turun", trailing = if (busy > 0) "$busy berjalan" else null) { go(Screen.DOWNLOADS) }
-        item(Icons.Grid, "Tambah ke dail laman utama", web) {
-            Db.saveDial(Dial(0, tab.title.take(24).ifBlank { hostOf(tab.url) }, tab.url, dialColor(tab.url)))
-            Prompts.message.value = "Ditambah ke laman utama"
-        }
-        item(Icons.Star, "Penanda") { go(Screen.BOOKMARKS) }
-        item(Icons.History, "Sejarah") { go(Screen.HISTORY) }
-        item(Icons.Chart, "Statistik") { go(Screen.STATS) }
-        item(Icons.Search, "Cari dalam laman", web, run = onFind)
-        item(Icons.Print, "Cetak / simpan PDF", web) { tab.view?.let { Printer.print(it, tab.title.ifBlank { hostOf(tab.url) }) } }
-        item(Icons.Calculator, "Kalkulator") { CalcState.open = true }
-        item(Icons.Desktop, "Laman desktop", web, trailing = if (tab.desktop) "Hidup" else null, run = tab::toggleDesktop)
-        item(Icons.Settings, "Tetapan") { go(Screen.SETTINGS) }
-        Box(Modifier.height(12.dp))
-    }
-}
-
-@Composable
 private fun ShieldSheet(tab: Tab, p: Prefs, onStats: () -> Unit, onClose: () -> Unit) {
     val host = hostOf(tab.url)
-    ModalBottomSheet(onClose) {
+    Sheet(onClose) {
         Column(Modifier.padding(bottom = 20.dp)) {
             if (!tab.home) {
                 Text("${tab.blocked}", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.displayMediumEmphasized, color = MaterialTheme.colorScheme.primary)
@@ -422,11 +394,13 @@ private fun Questions() {
     val offer by Prompts.download.collectAsState()
     val link by Prompts.link.collectAsState()
     val login by Prompts.login.collectAsState()
+    val dialog by Prompts.dialog.collectAsState()
+    dialog?.let { PageDialog(it) }
     login?.let { l -> LoginDialog(l.host) { Prompts.login.value = null; l.answer(it) } }
     offer?.let { OfferDialog(it) { Prompts.download.value = null } }
     link?.let { l ->
         val close = { Prompts.link.value = null }
-        ModalBottomSheet(close) {
+        Sheet(close) {
             Text(l.title.ifBlank { l.url ?: l.image.orEmpty() }, Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             @Composable
             fun item(icon: ImageVector, text: String, run: () -> Unit) = Row(Modifier.fillMaxWidth().clickable { close(); run() }.padding(24.dp, 14.dp)) { Icon(icon, null); Text(text, Modifier.padding(start = 20.dp)) }

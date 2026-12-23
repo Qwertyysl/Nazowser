@@ -8,7 +8,22 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.assertCountEquals
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.onParent
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import app.nazowser.core.Loading
+import app.nazowser.ui.LoadingChoices
+import app.nazowser.ui.NazoTheme
+import app.nazowser.ui.PREVIEW
+import app.nazowser.ui.SettingsPart
+import app.nazowser.web.Prompts
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -86,14 +101,70 @@ class ScreensTest {
     @Test fun settings() {
         menu("Tetapan")
         shot("settings")
+        ui.onNodeWithText("Rupa").performClick()
         ui.onNodeWithText("Gelap").performClick()
         assertEquals(Theme.DARK, Settings.now.theme)
-        shot("settings-dark")
-        val list = ui.onNode(hasScrollToNodeAction())
-        list.performScrollToNode(hasText("Intro"))
-        shot("settings-video")
-        list.performScrollToNode(hasText("Padam data pelayaran"))
-        shot("settings-end")
+        shot("settings-1")
+        // Every part opens, and "back" leads to the list and only then out.
+        SettingsPart.entries.drop(1).forEachIndexed { i, part ->
+            ui.onNodeWithContentDescription("Kembali").performClick()
+            ui.onNodeWithText(part.title).performScrollTo().performClick()
+            shot("settings-${i + 2}")
+        }
+        ui.onNodeWithText("Padam data pelayaran").assertExists()
+        ui.onNodeWithContentDescription("Kembali").performClick()
+        ui.onNodeWithText("Bar dan tab").performClick()
+        ui.onNodeWithText("Aurora").performClick()
+        assertEquals(Loading.AURORA, Settings.now.loading)
+        Settings.update { copy(theme = Theme.SYSTEM, loading = Loading.FADE) }
+        ui.onNodeWithContentDescription("Kembali").performClick()
+        ui.onNodeWithContentDescription("Kembali").performClick()
+        ui.onNodeWithText("YouTube").assertExists()
+    }
+
+    /** Frames of the loading styles, one second being 20 of them. */
+    @Test fun loading() {
+        var time by mutableFloatStateOf(0f)
+        for (theme in listOf(Theme.LIGHT, Theme.DARK)) {
+            ui.runOnUiThread {
+                ui.activity.setContent { NazoTheme(Settings.now.copy(theme = theme)) { Surface(Modifier.width(400.dp)) { LoadingChoices(Loading.FADE, time) {} } } }
+            }
+            val dir = File(System.getProperty("nazo.shots")!!, if (theme == Theme.DARK) "loading-dark" else "loading").apply { deleteRecursively(); mkdirs() }
+            for (i in 0 until (PREVIEW * 20).toInt()) {
+                ui.runOnIdle { time = i / 20f }
+                File(dir, "%03d.png".format(i)).outputStream().use { ui.onNodeWithText("Pudar").onParent().onParent().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+    }
+
+    @Test fun windowOverPage() {
+        val page = Tab(900, "https://kedai.example/pesanan", "Pesanan").apply { home = false; painted = true; loading = true; progress = .6f }
+        val window = Tab(901, "", "Cari Kod Barang").apply { home = false; painted = true; opener = page; floating = true }
+        ui.runOnIdle { Tabs.list += listOf(page, window); Tabs.select(window) }
+        ui.onNodeWithText("Cari Kod Barang").assertExists()
+        assertEquals(2, ui.onAllNodesWithText("kedai.example").fetchSemanticsNodes().size)
+        shot("window")
+        var answer: String? = "?"
+        ui.runOnIdle { Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.CONFIRM, "Simpan pesanan ini?", "") { answer = it }) }
+        shot("window-confirm")
+        ui.onNodeWithText("Batal").performClick()
+        ui.runOnIdle { assertEquals(null, answer) }
+        // Left open when its window goes: the page must not hang on it.
+        ui.runOnIdle { answer = "?"; Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.ALERT, "Siap", "") { answer = it }) }
+        ui.waitForIdle()
+        ui.runOnIdle { page.error = "ujian"; Tabs.close(window, undo = false); assertEquals(null, answer); assertEquals(page, Tabs.current) }
+        ui.onNodeWithText("Cari Kod Barang").assertDoesNotExist()
+        ui.runOnIdle { Tabs.closeAll() }
+    }
+
+    @Test fun downloadNotice() {
+        ui.mainClock.autoAdvance = false
+        ui.runOnUiThread { Prompts.notice.value = Prompts.Notice("Laporan stok Disember.pdf", done = false) }
+        for (i in 1..4) { ui.mainClock.advanceTimeBy(200); File(System.getProperty("nazo.shots")!!, "fly-$i.png").outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        ui.mainClock.autoAdvance = true
+        ui.onNodeWithText("Lihat").performClick()
+        ui.onNodeWithText("Muat turun").assertExists()
+        ui.onNodeWithContentDescription("Kembali").assertExists()
     }
 
     @Test fun barAndTabsBelow() {
@@ -131,7 +202,7 @@ class ScreensTest {
         fun own(name: String, wait: Long) = """{"id":"own:$name","name":"$name","kind":"udp","host":"127.0.0.1","ips":["127.0.0.1"],"port":${dnsServer(wait)}}"""
         Settings.update { copy(customDns = setOf(own("Perlahan", 120), own("Laju", 5), own("Sederhana", 50))) }
         menu("Tetapan")
-        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("DNS sistem"))
+        ui.onNodeWithText("Data dan DNS").performClick()
         ui.onNodeWithText("DNS sistem").performClick()
         ui.waitUntil(25_000) { ui.onAllNodesWithText("Disyorkan").fetchSemanticsNodes().isNotEmpty() }
         shot("dns")
@@ -164,11 +235,16 @@ class ScreensTest {
         ui.onNodeWithText("Cotra Wet").performClick()
         type("500")
         assertEquals(0, CalcState.result)
+        // To key in, and packs to count: only those of the field being filled.
         ui.onNodeWithText("100").assertExists()
+        ui.onNodeWithText("10").assertExists()
+        ui.onNodeWithText("fizikal twinpack").assertDoesNotExist()
+        shot("calc-single")
         ui.onNodeWithContentDescription("Ruang seterusnya").performClick()
         type("1000")
-        assertEquals(1, CalcState.result)
-        ui.onAllNodesWithText("100").assertCountEquals(2)
+        assertEquals(2, CalcState.result)
+        ui.onNodeWithText("100").assertExists()
+        ui.onNodeWithText("20").assertExists()
         ui.onNodeWithText("baki", substring = true).assertDoesNotExist()
         shot("calc-cotra")
         val key = ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot

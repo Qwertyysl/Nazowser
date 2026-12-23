@@ -51,8 +51,13 @@ object Calc {
     /** Whether `name` is what is left over from the result called `of`. */
     fun leftoverOf(name: String, of: String) = leftover(name) && key(name) == "baki " + key(of)
 
-    /** The first result that `name` counts towards. */
-    fun resultOf(text: String, name: String) = lines(text).indexOfFirst { l -> runCatching { inputs(l.body) }.getOrNull().orEmpty().any { key(it.name) == key(name) } }.coerceAtLeast(0)
+    /** The results that `name` counts towards, directly or through another result. */
+    fun resultsOf(text: String, name: String): List<Int> {
+        val reached = hashSetOf(key(name))
+        return lines(text).mapIndexedNotNull { i, l ->
+            if (runCatching { inputs(l.body) }.getOrNull().orEmpty().none { key(it.name) in reached }) null else { reached += key(l.name); i }
+        }
+    }
 
     /** What the user has to fill in, in order. Throws when the formula is wrong. */
     fun inputs(text: String): List<Input> {

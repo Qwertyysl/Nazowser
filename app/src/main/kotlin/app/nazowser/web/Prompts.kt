@@ -19,6 +19,11 @@ object Prompts {
     data class Skipped(val category: String, val seconds: Int, val at: Long)
     class Ask(val text: String, val android: List<String>, val title: String = "Kebenaran", val yes: String = "Benarkan", val no: String = "Tolak", val answer: (Boolean) -> Unit)
     class Login(val host: String, val answer: (Pair<String, String>?) -> Unit)
+    enum class Kind { ALERT, CONFIRM, PROMPT, LEAVE }
+    /** A page's `alert`, `confirm` or `prompt`. The page stands still until it is answered. */
+    class Dialog(val tab: Tab, val host: String, val kind: Kind, val text: String, val start: String, val answer: (String?) -> Unit)
+    /** A download that began or is done, for the note that opens the download list. */
+    class Notice(val name: String, val done: Boolean)
     class Files(val intent: Intent, val done: (Array<Uri>?) -> Unit)
 
     val link = MutableStateFlow<Link?>(null)
@@ -28,6 +33,8 @@ object Prompts {
     val download = MutableStateFlow<Offer?>(null)
     val message = MutableStateFlow<String?>(null)
     val login = MutableStateFlow<Login?>(null)
+    val dialog = MutableStateFlow<Dialog?>(null)
+    val notice = MutableStateFlow<Notice?>(null)
     /** Site that tried to open a window by itself. */
     val popup = MutableStateFlow<String?>(null)
 
@@ -66,6 +73,10 @@ object Prompts {
         replace(Ask("Laman ini hasil daripada borang yang kau hantar. Untuk muat semula, borang itu perlu dihantar sekali lagi.", emptyList(), "Hantar semula borang?", "Hantar", "Batal", answer))
 
     fun login(host: String, answer: (Pair<String, String>?) -> Unit) { login.value?.answer?.invoke(null); login.value = Login(host, answer) }
+
+    fun dialog(d: Dialog) { dialog.value?.answer?.invoke(null); dialog.value = d }
+    fun answer(d: Dialog, text: String?) { if (dialog.value === d) { dialog.value = null; d.answer(text) } }
+    fun dropDialog(tab: Tab) { dialog.value?.let { if (it.tab === tab) answer(it, null) } }
 
     private fun replace(a: Ask) { ask.value?.answer?.invoke(false); ask.value = a }
 

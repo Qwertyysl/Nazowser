@@ -52,6 +52,9 @@ object Tabs {
     var activity: Context? = null; private set
     var visible = false; private set
 
+    /** What can be seen: the current tab and, behind a window, the pages it came from. */
+    val front get() = generateSequence(current) { it.under }.take(8).toList()
+
     val playing: Tab? get() = list.find { it.media?.playing == true }
 
     fun init(app: App) {
@@ -93,10 +96,11 @@ object Tabs {
     }
 
     /** A tab whose page view exists right away, for a window a page opens. */
-    fun popup(opener: Tab): Tab {
+    fun popup(opener: Tab, floating: Boolean): Tab {
         val tab = add(Tab(nextId++), list.indexOf(opener) + 1)
         tab.popupOf = opener.url
         tab.opener = opener
+        tab.floating = floating
         tab.home = false
         // Current first, so that making room does not take its page away.
         select(tab)
@@ -111,6 +115,7 @@ object Tabs {
         val old = current
         if (old != tab && old.fullscreen != null) old.leaveFullscreen()
         current = tab
+        Prompts.dialog.value?.let { if (it.tab !in front) Prompts.dropDialog(it.tab) }
         tab.lastUsed = System.nanoTime()
         Settings.mark("tab", tab.id)
         sync()
@@ -126,10 +131,12 @@ object Tabs {
         val t = current
         fun missing() = visible && t == current && !t.home && t.view == null && t.error == null && t.url.isNotEmpty()
         if (missing()) whenReady { if (missing()) { wake(t); sync() } }
+        // What is behind a window goes on too: pages wait for the windows they open.
+        val seen = front
         list.forEach {
             val view = it.view ?: return@forEach
             val plays = it.media?.playing == true && (visible || Settings.now.background)
-            if (plays || visible && it == current && !it.home) view.onResume() else view.onPause()
+            if (plays || visible && it in seen && !it.home) view.onResume() else view.onPause()
         }
     }
 
@@ -185,6 +192,7 @@ object Tabs {
 
     /** Frees a tab's page but remembers where it was. */
     private fun sleep(tab: Tab) {
+        Prompts.dropDialog(tab)
         val view = tab.view ?: return
         val state = Bundle()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) WebViewCompat.saveState(view, state, 256 * 1024, true)

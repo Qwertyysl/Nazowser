@@ -91,10 +91,13 @@ object CalcState {
         if (f != null) runCatching { Calc.inputs(f.text) }.getOrNull()?.forEach { if (it.usual.isNotEmpty()) fields[it.name] = it.usual }
         go(0)
     }
+    /** Results the number being typed counts towards; the rest would only be in the way. */
+    var seen by mutableStateOf<List<Int>>(emptyList()); private set
     fun go(to: Int) {
         at = to
         fresh = true
-        result = formula?.let { f -> runCatching { Calc.resultOf(f.text, Calc.inputs(f.text)[to].name) }.getOrNull() } ?: 0
+        seen = formula?.let { f -> runCatching { Calc.resultsOf(f.text, Calc.inputs(f.text)[to].name) }.getOrNull() }.orEmpty()
+        result = seen.firstOrNull() ?: 0
     }
 }
 
@@ -178,8 +181,8 @@ private fun Panel(bar: Modifier) {
     val answer = if (f == null) runCatching { Calc.eval(CalcState.sum) }.getOrNull() else results.getOrNull(CalcState.result)?.second?.getOrNull()
     val left = results.filter { (n, r) -> Calc.leftover(n) && r.getOrNull().let { it != null && it.signum() != 0 } }
     /** A part of a pack can't be keyed in: better no number than a wrong one. */
-    val wrong = if (left.isNotEmpty() && answer != null && answer.stripTrailingZeros().scale() > 0)
-        "kiraan tak genap, ada ${left.joinToString(", ") { "${it.first} ${Calc.show(it.second.getOrThrow()!!)}" }}" else null
+    val rest = results.getOrNull(CalcState.result)?.first?.let { n -> left.find { it.first == n || Calc.leftoverOf(it.first, n) } }?.second?.getOrNull()
+    val wrong = if (rest != null && answer != null && answer.stripTrailingZeros().scale() > 0) "tak genap, baki ${Calc.show(rest)}" else null
     Column(Modifier.padding(8.dp)) {
         Row(bar.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
@@ -207,7 +210,7 @@ private fun Panel(bar: Modifier) {
                 results.forEachIndexed { i, (n, r) ->
                     // Said beside the result it belongs to: a line that comes and
                     // goes would move the keys away from under the finger.
-                    if (results.any { Calc.leftoverOf(n, it.first) }) return@forEachIndexed
+                    if (results.any { Calc.leftoverOf(n, it.first) } || CalcState.seen.isNotEmpty() && i !in CalcState.seen) return@forEachIndexed
                     val over = left.find { it.first == n || Calc.leftoverOf(it.first, n) }?.second?.getOrNull()
                     val color = if (over != null || r.isFailure) c.error else c.primary
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { CalcState.result = i }.padding(8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {

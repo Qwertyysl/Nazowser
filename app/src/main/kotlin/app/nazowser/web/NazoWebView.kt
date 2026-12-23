@@ -14,6 +14,8 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
@@ -107,6 +109,8 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
             else "Fail ini perlukan Android System WebView yang baru. Kemas kini di Play Store."
         else Downloads.request(url, agent, disposition, mime, length, opener ?: tab)
         if (opener != null && !url.startsWith("blob:")) Tabs.close(tab, undo = false)
+        // The address was the file itself: there is no page to go back to.
+        else if (tab.opener == null && copyBackForwardList().size == 0) { tab.url = ""; tab.title = ""; tab.home = true }
     }
 
     private fun longPress(): Boolean {
@@ -240,13 +244,28 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     /** Being printed: the system still reads the page after its tab closes. */
     var printing = false
         set(on) { field = on; if (!on && gone) dispose() }
-    private var gone = false
+    var gone = false; private set
+    /** The page has put up dialogs. */
+    var asked = false
+    private var ended = false
 
     fun dispose() {
         (parent as? ViewGroup)?.removeView(this)
         gone = true
         if (printing) return
         stopLoading()
+        // Chromium holds back taps in every tab until a dialog is answered, and
+        // one whose page is destroyed never would be. A page often has another
+        // ready; it answers us only once its script has come to an end.
+        if (asked) {
+            asked = false
+            val finish = Runnable { if (!ended) dispose() }
+            evaluateJavascript("0") { finish.run() }
+            Tabs.main.postDelayed(finish, 15_000)
+            return
+        }
+        if (ended) return
+        ended = true
         webChromeClient = null
         base(App.it)
         destroy()
@@ -496,11 +515,31 @@ private class Chrome(private val tab: Tab) : WebChromeClient() {
             if (tab == Tabs.current) Prompts.popup.value = host
             return false
         }
-        val child = Tabs.popup(tab)
+        // A plain link that asks for a new window is a tab; anything a script
+        // or a form opens is a window over its page.
+        val hit = view.hitTestResult
+        val link = hit.extra?.takeIf { hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE }
+        val plain = !isDialog && link != null && link.startsWith("http") && link.substringBefore('#') != tab.url.substringBefore('#')
+        val child = Tabs.popup(tab, floating = !plain)
         (result.obj as WebView.WebViewTransport).webView = child.view
         result.sendToTarget()
         return true
     }
+    override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult) = dialog(view, url, Prompts.Kind.ALERT, message, result)
+    override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult) = dialog(view, url, Prompts.Kind.CONFIRM, message, result)
+    override fun onJsPrompt(view: WebView, url: String, message: String, start: String?, result: JsPromptResult) = dialog(view, url, Prompts.Kind.PROMPT, message, result, start.orEmpty())
+    override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult) = dialog(view, url, Prompts.Kind.LEAVE, message, result)
+    private fun dialog(view: WebView, url: String, kind: Prompts.Kind, text: String, result: JsResult, start: String = ""): Boolean {
+        view as NazoWebView
+        view.asked = !view.gone
+        // All pages stand still meanwhile, so it must be one that can be seen.
+        if (view.gone || tab !in Tabs.front) { result.cancel(); return true }
+        Prompts.dialog(Prompts.Dialog(tab, hostOf(url).ifEmpty { hostOf(tab.url) }, kind, text, start) { answer ->
+            if (answer == null) result.cancel() else if (result is JsPromptResult) result.confirm(answer) else result.confirm()
+        })
+        return true
+    }
+
     // Pages print and close in one go; the wish to print must get here first.
     override fun onCloseWindow(window: WebView) { Tabs.main.postDelayed({ Tabs.close(tab, undo = false) }, 300) }
 

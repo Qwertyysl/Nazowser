@@ -59,7 +59,11 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     /** Address of the page that opened this tab, until its first page is through. */
     @Volatile var popupOf: String? = null
     /** The tab whose page opened this one; "back" returns to it. */
-    var opener: Tab? = null
+    var opener: Tab? by mutableStateOf(null)
+    /** Shown as a window over its opener, as a desktop browser would, instead of in its place. */
+    var floating by mutableStateOf(false)
+    /** The tab seen behind this window; `null` for one that fills the screen. */
+    val under get() = if (floating) opener else null
 
     private val counter = AtomicInteger()
     /** What was blocked on this page, and how often. */

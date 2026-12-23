@@ -62,3 +62,13 @@ fn plain_sites_get_no_scripts() {
     load();
     assert!(filters::cosmetics("https://example.com/").script.is_empty());
 }
+
+/// Work systems show their windows as boxes in the page.
+#[test]
+fn windows_drawn_in_the_page_stay() {
+    load();
+    let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let classes = names(&["curtain_popup", "popup", "popup_content", "popup-window", "modal", "modal-dialog", "modal-backdrop", "ui-dialog", "ui-widget-overlay", "swal2-popup", "swal2-container", "dialog", "overlay", "blockUI"]);
+    let ids = names(&["curtain", "curtain2", "div_global_wait_popup", "div_item_details_popup", "popup_login", "popup", "dialog", "overlay"]);
+    assert_eq!(filters::generic_css(&classes, &ids, &Default::default()), "");
+}
