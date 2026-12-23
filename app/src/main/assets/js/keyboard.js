@@ -22,7 +22,10 @@
     const some = (set, list) => list.some(w => set.has(w));
 
     const store = 'nazowser-keyboard';
-    const chosen = () => { try { return JSON.parse(localStorage.getItem(store)) ?? {}; } catch { return {}; } };
+    // Kept, as the first look at the store may wait for the disk.
+    let kept = null;
+    const chosen = () => { try { return kept ??= JSON.parse(localStorage.getItem(store)) ?? {}; } catch { return kept = {}; } };
+    window.addEventListener('storage', e => { if (e.key === store || e.key === null) kept = null; });
     // Rows of a table are one kind of field: qty[12][3] and qty[40][1].
     const keyOf = e => (e.name || e.id).replace(/\d+/g, '#');
 
@@ -82,22 +85,26 @@
         set(field, mode);
         caption(mode);
         const key = keyOf(field);
-        if (key) try { localStorage.setItem(store, JSON.stringify({ ...chosen(), [key]: mode === 'text' ? 'text' : 'number' })); } catch {}
+        // Another tab of the site may have added its own.
+        kept = null;
+        if (key) kept = { ...chosen(), [key]: mode === 'text' ? 'text' : 'number' };
+        if (key) try { localStorage.setItem(store, JSON.stringify(kept)); } catch {}
+    };
+    const build = () => {
+        host = document.createElement('div');
+        host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;transform-origin:0 0';
+        button = document.createElement('button');
+        button.tabIndex = -1;
+        button.type = 'button';
+        button.style.cssText = 'all:initial;box-sizing:border-box;width:52px;height:36px;border-radius:18px;background:#1b1b1f;color:#fff;font:600 14px sans-serif;text-align:center;box-shadow:0 1px 6px #0006;opacity:.92';
+        host.attachShadow({ mode: 'closed' }).append(button);
+        for (const t of [ 'pointerdown', 'mousedown', 'touchstart', 'touchend', 'click' ]) button.addEventListener(t, swap, { passive: false });
+        visualViewport.addEventListener('resize', place);
+        visualViewport.addEventListener('scroll', place);
     };
     const show = (e, mode) => {
         field = e;
-        if (!host) {
-            host = document.createElement('div');
-            host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;transform-origin:0 0';
-            button = document.createElement('button');
-            button.tabIndex = -1;
-            button.type = 'button';
-            button.style.cssText = 'all:initial;box-sizing:border-box;width:52px;height:36px;border-radius:18px;background:#1b1b1f;color:#fff;font:600 14px sans-serif;text-align:center;box-shadow:0 1px 6px #0006;opacity:.92';
-            host.attachShadow({ mode: 'closed' }).append(button);
-            for (const t of [ 'pointerdown', 'mousedown', 'touchstart', 'touchend', 'click' ]) button.addEventListener(t, swap, { passive: false });
-            visualViewport.addEventListener('resize', place);
-            visualViewport.addEventListener('scroll', place);
-        }
+        if (!host) build();
         caption(mode);
         if (!host.isConnected) document.documentElement.append(host);
         place();
@@ -111,7 +118,18 @@
             const r = prepare(e.target);
             if (r?.offer) show(e.target, r.mode); else hide();
         }, true);
-        document.addEventListener('focusout', hide, true);
+        // From one field to the next the button stays; what gets the focus decides.
+        document.addEventListener('focusout', e => { if (!e.relatedTarget) hide(); }, true);
+        // All that takes time is done before the first touch, while the page rests.
+        const warm = () => {
+            const e = document.querySelector('input:not([type]),input[type=text]');
+            if (!e) return;
+            look(e);
+            if (!host) build();
+            if (port && config.usual) usable(e);
+        };
+        const rest = () => (globalThis.requestIdleCallback ?? setTimeout)(warm);
+        if (document.readyState === 'complete') rest(); else window.addEventListener('load', rest, { once: true });
         if (document.activeElement instanceof HTMLInputElement) prepare(document.activeElement);
     }
 
