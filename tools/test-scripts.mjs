@@ -254,11 +254,12 @@ Object.assign(checks, {
     async 'secrets, codes and amounts are never learnt, a dash there is'() {
         const { p } = await desk(true, fields);
         for (const n of [ 'p1', 'p2', 'pin', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6' ]) await write(p, n, '4821');
-        assert.deepEqual(await p.evaluate(() => keys.sent), []);
+        // That a password was typed is told once, and nothing of it.
+        assert.deepEqual(await p.evaluate(() => keys.sent), [ { t: 'secret' } ]);
         // Shown in clear by the page, before or after it was typed.
         await p.evaluate(() => { document.querySelector('[name=p1]').type = 'text'; });
         await write(p, 'p1', 'rahsia');
-        assert.deepEqual(await p.evaluate(() => keys.sent), []);
+        assert.deepEqual(await p.evaluate(() => keys.sent), [ { t: 'secret' } ]);
         await write(p, 'do_no', 'DO-1123');
         await write(p, 'qty', '12');
         await write(p, 'sebab', '4111 1111 1111 1111');
