@@ -1,0 +1,102 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "app.nazowser"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        applicationId = "app.nazowser"
+        minSdk = 30
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Replace with your own key before publishing.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+}
+
+/** Builds the Rust core for each ABI. Limit it with -Pnazo.abis=arm64-v8a while developing. */
+abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val crate: DirectoryProperty
+    @get:Input abstract val abis: ListProperty<String>
+    @get:Input abstract val ndk: Property<String>
+    @get:Input abstract val minSdk: Property<Int>
+    @get:Internal abstract val sdk: DirectoryProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        out.get().asFile.deleteRecursively()
+        exec.exec {
+            workingDir = crate.get().asFile
+            environment("ANDROID_NDK_HOME", sdk.get().dir("ndk/${ndk.get()}").asFile.path)
+            commandLine(
+                listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
+                    listOf("-P", minSdk.get().toString(), "-o", out.get().asFile.path, "build", "--release")
+            )
+        }
+    }
+}
+
+val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
+    val rust = rootProject.layout.projectDirectory.dir("rust")
+    crate = rust
+    sources.from(rust.dir("src"), rust.file("Cargo.toml"), rust.file("Cargo.lock"))
+    abis = providers.gradleProperty("nazo.abis").orElse("arm64-v8a,armeabi-v7a,x86_64").map { it.split(',') }
+    ndk = android.ndkVersion
+    minSdk = 30
+    sdk = androidComponents.sdkComponents.sdkDirectory
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdk::out)
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.core.ktx)
+    implementation(libs.lifecycle.compose)
+    implementation(libs.webkit)
+    implementation(libs.material.kolor)
+    testImplementation(libs.junit)
+}

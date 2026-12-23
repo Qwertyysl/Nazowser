@@ -1,0 +1,50 @@
+//! Uses the engine and resources that ship in the APK.
+
+use std::{fs, sync::Once};
+
+use nazocore::filters::{self, Verdict};
+
+fn load() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let a = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/src/main/assets/");
+        filters::load(&fs::read(format!("{a}engine.dat")).unwrap(), &fs::read(format!("{a}resources.json")).unwrap()).unwrap();
+    });
+}
+
+#[test]
+fn blocks_ads_and_allows_content() {
+    load();
+    let page = "https://example.com/";
+    for (url, kind) in [
+        ("https://googleads.g.doubleclick.net/pagead/id", "xhr"),
+        ("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", "script"),
+        ("https://www.google-analytics.com/analytics.js", "script"),
+        ("https://connect.facebook.net/en_US/fbevents.js", "script"),
+    ] {
+        assert_ne!(filters::check(url, page, kind), Verdict::Allow, "{url}");
+    }
+    for (url, kind) in [
+        ("https://example.com/app.js", "script"),
+        ("https://i.ytimg.com/vi/abc/hqdefault.jpg", "image"),
+        ("https://cdn.jsdelivr.net/npm/vue@3", "script"),
+        ("https://rr3---sn-abc.googlevideo.com/videoplayback?expire=1", "xhr"),
+    ] {
+        assert_eq!(filters::check(url, page, kind), Verdict::Allow, "{url}");
+    }
+}
+
+#[test]
+fn youtube_gets_its_scriptlets() {
+    load();
+    let c = filters::cosmetics("https://m.youtube.com/watch?v=dQw4w9WgXcQ");
+    for needle in ["adPlacements", "playerAds", "adSlots", "jsonPrune(", "setConstant(", "jsonPruneFetchResponse(", "jsonEditFetchResponse("] {
+        assert!(c.script.contains(needle), "missing {needle}");
+    }
+}
+
+#[test]
+fn plain_sites_get_no_scripts() {
+    load();
+    assert!(filters::cosmetics("https://example.com/").script.is_empty());
+}
