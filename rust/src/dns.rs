@@ -4,9 +4,10 @@
 //! the system resolver: that would leak lookups the user asked to keep private.
 
 use std::{
+    collections::HashMap,
     io,
     net::IpAddr,
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -15,8 +16,10 @@ use hickory_resolver::{
     TokioResolver,
     config::{ConnectionConfig, LookupIpStrategy, NameServerConfig, ResolveHosts, ResolverConfig},
     net::runtime::TokioRuntimeProvider,
+    proto::rr::RecordType,
 };
 use serde::Deserialize;
+use tokio::sync::OnceCell;
 
 use crate::net;
 
@@ -39,11 +42,19 @@ pub struct Server {
     pub ips: Vec<IpAddr>,
 }
 
-struct Active { server: Server, resolver: TokioResolver }
+/// The resolver is built when first needed, so choosing a server while offline
+/// works as soon as there is a connection.
+struct Active { server: Server, resolver: OnceCell<TokioResolver> }
+
+impl Active {
+    async fn resolver(&self) -> io::Result<&TokioResolver> {
+        self.resolver.get_or_try_init(|| build(&self.server, 2048)).await
+    }
+}
 
 static ACTIVE: ArcSwapOption<Active> = ArcSwapOption::const_empty();
 
-async fn build(server: &Server) -> io::Result<TokioResolver> {
+async fn build(server: &Server, cache: u64) -> io::Result<TokioResolver> {
     let mut ips = server.ips.clone();
     if ips.is_empty() {
         ips = match server.host.parse::<IpAddr>() {
@@ -74,20 +85,22 @@ async fn build(server: &Server) -> io::Result<TokioResolver> {
     let o = b.options_mut();
     o.timeout = Duration::from_secs(4);
     o.attempts = 2;
-    o.cache_size = 2048;
+    o.cache_size = cache;
     o.use_hosts_file = ResolveHosts::Never;
     o.ip_strategy = LookupIpStrategy::Ipv4AndIpv6;
     b.build().map_err(io::Error::other)
 }
 
-/// Selects a server, or goes back to the system resolver with `None`.
+/// Selects a server, or goes back to the system resolver with `None`. The
+/// server stays selected even if it cannot be reached yet: lookups then fail
+/// rather than leak to the system resolver.
 pub async fn set(server: Option<Server>) -> io::Result<()> {
-    let active = match server {
-        Some(server) => Some(Arc::new(Active { resolver: build(&server).await?, server })),
-        None => None,
-    };
-    ACTIVE.store(active);
-    Ok(())
+    let active = server.map(|server| Arc::new(Active { server, resolver: OnceCell::new() }));
+    ACTIVE.store(active.clone());
+    match active {
+        Some(a) => a.resolver().await.map(|_| ()),
+        None => Ok(()),
+    }
 }
 
 /// Drops pooled connections after a network change.
@@ -98,15 +111,33 @@ pub async fn reset() -> io::Result<()> {
     }
 }
 
-/// Round-trip time in milliseconds of one uncached lookup.
-pub async fn test(server: &Server) -> io::Result<u64> {
-    let resolver = build(server).await?;
-    // The first query pays for the TLS handshake; time the second one.
-    resolver.lookup_ip("example.com.").await.map_err(io::Error::other)?;
+/// Connections kept open while the picker measures servers.
+static PROBES: LazyLock<Mutex<HashMap<String, TokioResolver>>> = LazyLock::new(Default::default);
+
+/// Milliseconds one lookup takes right now. The connection is set up on the
+/// first call and reused, so this is what browsing feels, not the handshake.
+pub async fn probe(key: &str, server: &Server) -> io::Result<f64> {
+    let known = PROBES.lock().unwrap().get(key).cloned();
+    let resolver = match known {
+        Some(r) => r,
+        None => {
+            let r = build(server, 0).await?;
+            r.lookup("example.com.", RecordType::A).await.map_err(io::Error::other)?;
+            PROBES.lock().unwrap().insert(key.to_owned(), r.clone());
+            r
+        }
+    };
     let start = Instant::now();
-    resolver.lookup_ip("wikipedia.org.").await.map_err(io::Error::other)?;
-    Ok(start.elapsed().as_millis() as u64)
+    match resolver.lookup("example.com.", RecordType::A).await {
+        Ok(_) => Ok(start.elapsed().as_secs_f64() * 1000.0),
+        Err(e) => {
+            PROBES.lock().unwrap().remove(key);
+            Err(io::Error::other(e))
+        }
+    }
 }
+
+pub fn end_probes() { PROBES.lock().unwrap().clear() }
 
 async fn system(host: &str) -> io::Result<Vec<IpAddr>> {
     Ok(tokio::net::lookup_host((host, 0)).await?.map(|a| a.ip()).collect())
@@ -126,7 +157,7 @@ pub async fn lookup(host: &str) -> io::Result<Vec<IpAddr>> {
     let Some(active) = active.filter(|_| !is_local(host)) else { return system(host).await };
 
     let fqdn = if host.ends_with('.') { host.to_owned() } else { format!("{host}.") };
-    let found = active.resolver.lookup_ip(fqdn).await.map_err(io::Error::other)?;
+    let found = active.resolver().await?.lookup_ip(fqdn).await.map_err(io::Error::other)?;
     // Filtering resolvers answer 0.0.0.0 or :: for blocked names. Connecting
     // to that would reach this device, so treat it as "no address".
     let ips: Vec<_> = found.iter().filter(|ip| !ip.is_unspecified()).collect();

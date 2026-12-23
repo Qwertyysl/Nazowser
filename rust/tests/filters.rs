@@ -7,8 +7,15 @@ use nazocore::filters::{self, Verdict};
 fn load() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let a = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/src/main/assets/");
-        filters::load(&fs::read(format!("{a}engine.dat")).unwrap(), &fs::read(format!("{a}resources.json")).unwrap()).unwrap();
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/src/main/assets/");
+        let known: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(format!("{assets}filters.json")).unwrap()).unwrap();
+        let ids: Vec<String> = known.iter().map(|f| f["id"].as_str().unwrap().into()).collect();
+        let dir = std::env::temp_dir().join(format!("nazo-filters-{}", std::process::id()));
+        filters::unpack(&dir, &fs::read(format!("{assets}filters.br")).unwrap(), &ids).unwrap();
+        // Everything below runs on the engine as reloaded from its cache.
+        filters::unload();
+        filters::load(&dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     });
 }
 

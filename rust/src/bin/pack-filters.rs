@@ -1,17 +1,30 @@
-//! Host tool: turns a directory of filter lists into the engine that ships in
+//! Host tool: packs filter lists and scriptlets into the asset that ships in
 //! the APK, and reports scriptlets that could not be resolved.
 //!
-//!   compile-filters <lists dir> <resources.json> <engine.dat>
+//!   pack-filters <lists dir> <resources.json> <filters.br>
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-use nazocore::filters;
+use nazocore::filters::{self, Bundle};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [dir, resources, out] = &a[..] else { panic!("usage: compile-filters <lists> <resources.json> <engine.dat>") };
-    let engine = filters::compile(Path::new(dir)).expect("compile lists");
-    fs::write(out, engine.serialize()).expect("write engine");
+    let [dir, resources, out] = &a[..] else { panic!("usage: pack-filters <lists> <resources.json> <filters.br>") };
+    filters::compile(Path::new(dir)).expect("lists compile");
+    let lists = fs::read_dir(dir).unwrap().map(|f| {
+        let path = f.unwrap().path();
+        // Comments are dropped, except `!#` directives.
+        let text = fs::read_to_string(&path).unwrap().lines()
+            .filter(|l| !l.is_empty() && (!l.starts_with('!') || l.starts_with("!#")))
+            .fold(String::new(), |t, l| t + l + "\n");
+        (path.file_stem().unwrap().to_string_lossy().into_owned(), text)
+    }).collect();
+    let json = serde_json::to_vec(&Bundle { resources: fs::read_to_string(resources).unwrap(), lists }).unwrap();
+    let mut packed = Vec::new();
+    let params = brotli::enc::BrotliEncoderParams { quality: 11, lgwin: 24, size_hint: json.len(), ..Default::default() };
+    brotli::BrotliCompress(&mut &json[..], &mut packed, &params).unwrap();
+    fs::write(out, &packed).unwrap();
+    println!("{} bytes packed into {}", json.len(), packed.len());
 
     // The engine drops rules whose scriptlet is unknown without a word.
     let json: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(resources).unwrap()).unwrap();

@@ -107,6 +107,15 @@ async fn dns_over_tls_and_proxy() {
     dns::set(None).await.unwrap();
 }
 
+#[tokio::test]
+async fn unreachable_server_never_falls_back() {
+    let _turn = TURN.lock().await;
+    let bad = Server { kind: Kind::Doh, host: "no-such-host.invalid".into(), path: None, port: None, ips: vec![] };
+    assert!(dns::set(Some(bad)).await.is_err());
+    assert!(dns::lookup("localhost.example").await.is_err());
+    dns::set(None).await.unwrap();
+}
+
 /// `NAZO_TUNNEL=host:port` names an HTTP proxy for machines without direct
 /// access; `NAZO_REAL_CA` its CA. Run with `--ignored`.
 #[tokio::test(flavor = "multi_thread")]
@@ -115,7 +124,7 @@ async fn real_doh_servers() {
     let _turn = TURN.lock().await;
     if let Ok(ca) = std::env::var("NAZO_REAL_CA") { unsafe { std::env::set_var("NAZO_DEV_CA", ca) } }
     let list: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../app/src/main/assets/dns.json")).unwrap();
-    let mut failed = vec![];
+    let mut probes = tokio::task::JoinSet::new();
     for entry in list {
         let mut server: Server = serde_json::from_value(entry.clone()).unwrap();
         if server.kind != Kind::Doh { continue }
@@ -137,9 +146,17 @@ async fn real_doh_servers() {
                 }
             });
         }
-        let r = dns::test(&server).await;
-        println!("{:32} {:?}", server.host, r);
-        if r.is_err() { failed.push(server.host) }
+        probes.spawn(async move {
+            let mut r = dns::probe(&server.host, &server).await;
+            for _ in 0..2 { r = dns::probe(&server.host, &server).await }
+            (server.host, r)
+        });
     }
+    let mut failed = vec![];
+    for (host, r) in probes.join_all().await {
+        println!("{host:36} {r:?}");
+        if r.is_err() { failed.push(host) }
+    }
+    dns::end_probes();
     assert!(failed.is_empty(), "{failed:?}");
 }

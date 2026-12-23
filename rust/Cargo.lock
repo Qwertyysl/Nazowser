@@ -1039,6 +1039,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "arc-swap",
+ "brotli",
  "bytes",
  "futures-util",
  "hickory-resolver",

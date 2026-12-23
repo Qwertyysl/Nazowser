@@ -210,13 +210,29 @@
         document.addEventListener('loadstart', watchId, true);
     }
 
+    // ---- Saving files the page made itself -------------------------------
+
+    const saveBlob = async ({ url, token }) => {
+        try {
+            const blob = await (await fetch(url)).blob();
+            const step = 600_000;
+            for (let at = 0; at === 0 || at < blob.size; at += step) {
+                const bytes = new Uint8Array(await blob.slice(at, at + step).arrayBuffer());
+                let s = '';
+                for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+                send({ t: 'blob', token, data: btoa(s), last: at + step >= blob.size });
+            }
+        } catch { send({ t: 'blob', token, failed: true }); }
+    };
+
     port.onmessage = e => {
         const m = JSON.parse(e.data);
         if (m.t === 'cosmetics') onCosmetics(m);
         else if (m.t === 'css') addCss(m.css);
         else if (m.t === 'control') control(m);
+        else if (m.t === 'blob') saveBlob(m);
         else if (m.t === 'segments' && m.id === videoId) segments = m.list;
     };
     if (config.cosmetics) send({ t: 'page', url: location.href, top });
-    else if (youtube || top) send({ t: 'hello' });
+    else send({ t: 'hello' });
 })();

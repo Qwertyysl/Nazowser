@@ -96,19 +96,21 @@ impl Server {
     }
 }
 
-struct Case { id: i64, path: PathBuf, state: PathBuf }
+struct Case { patience: u64, id: i64, path: PathBuf, state: PathBuf }
 
 impl Case {
-    fn new() -> Self {
+    fn new() -> Self { Self::patient(60) }
+
+    fn patient(patience: u64) -> Self {
         static NEXT: AtomicI64 = AtomicI64::new(1);
         let id = NEXT.fetch_add(1, SeqCst);
         let base = std::env::temp_dir().join(format!("nazo-dl-{}-{id}", std::process::id()));
-        Case { id, path: base.with_extension("bin"), state: base.with_extension("json") }
+        Case { patience, id, path: base.with_extension("bin"), state: base.with_extension("json") }
     }
 
     fn begin(&self, url: &str, connections: usize) {
         let file: File = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&self.path).unwrap();
-        let p = Params { url: url.into(), headers: Default::default(), connections, state: self.state.clone() };
+        let p = Params { url: url.into(), headers: Default::default(), connections, state: self.state.clone(), patience: self.patience };
         download::start(self.id, p, file);
     }
 
@@ -247,6 +249,70 @@ async fn rides_out_an_outage() {
     assert!(c.matches(&s.data));
 }
 
+/// Gives up after its patience, keeps its progress, and resumes later.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_outage_fails_but_keeps_progress() {
+    let s = Server { throttle: Some(2 * MB), ..Server::new(24 * MB) };
+    let url = s.start().await;
+    let c = Case::patient(2);
+    c.begin(&url, 8);
+    c.until(|s| s.done > 6 * MB as u64).await;
+    s.outage.store(1, SeqCst);
+    let failed = c.end().await;
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.transient && c.state.exists());
+    s.outage.store(0, SeqCst);
+    c.begin(&url, 8);
+    assert!(download::status(c.id).unwrap().done >= failed.done);
+    assert_eq!(c.end().await.phase, Phase::Done);
+    assert!(c.matches(&s.data));
+}
+
+/// The app is killed: nobody calls pause, only the periodic save remains.
+#[tokio::test(flavor = "multi_thread")]
+async fn progress_is_saved_periodically() {
+    let s = Server { throttle: Some(MB), ..Server::new(12 * MB) };
+    let url = s.start().await;
+    let c = Case::new();
+    c.begin(&url, 2);
+    // Saved every two seconds, so at most about 4 MB of this may be missing.
+    c.until(|s| s.done > 7 * MB as u64).await;
+    let (path, state) = (c.path.with_extension("copy"), c.state.with_extension("copy.json"));
+    fs::copy(&c.state, &state).unwrap();
+    fs::copy(&c.path, &path).unwrap();
+    let after = Case { path, state, ..Case::new() };
+    after.begin(&url, 8);
+    assert!(download::status(after.id).unwrap().done > 2 * MB as u64);
+    assert_eq!(after.end().await.phase, Phase::Done);
+    assert!(after.matches(&s.data));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nudge_reconnects_without_losing_data() {
+    let s = Server { throttle: Some(2 * MB), ..Server::new(32 * MB) };
+    let c = Case::new();
+    c.begin(&s.start().await, 8);
+    c.until(|s| s.done > 6 * MB as u64).await;
+    download::nudge();
+    let end = c.end().await;
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    assert!(end.retries > 0 && c.matches(&s.data));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restarts_when_the_server_cannot_resume() {
+    let s = Server { ranges: false, throttle: Some(4 * MB), ..Server::new(4 * MB) };
+    let c = Case::new();
+    c.begin(&s.start().await, 16);
+    c.until(|s| s.done > MB as u64).await;
+    s.outage.store(1, SeqCst);
+    sleep(Duration::from_millis(700)).await;
+    s.outage.store(0, SeqCst);
+    let end = c.end().await;
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    assert!(c.matches(&s.data));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tiny_and_empty_files() {
     for len in [0, 1, 1000] {
@@ -261,9 +327,10 @@ async fn tiny_and_empty_files() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reports_a_dead_server() {
-    let c = Case::new();
+    let c = Case::patient(1);
     c.begin("http://127.0.0.1:1/x", 4);
     let end = c.end().await;
     assert_eq!(end.phase, Phase::Failed);
+    assert!(end.transient);
     assert!(end.error.is_some());
 }

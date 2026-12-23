@@ -1,7 +1,7 @@
 //! Ad and tracker blocking on top of Brave's `adblock` engine, using uBlock
 //! Origin's lists and scriptlets.
 
-use std::{collections::HashSet, fs, io, path::Path, sync::Arc};
+use std::{collections::{BTreeMap, HashSet}, fs, io, path::Path, sync::Arc};
 
 use adblock::{
     Engine,
@@ -11,7 +11,7 @@ use adblock::{
     resources::{PermissionMask, Resource},
 };
 use arc_swap::ArcSwapOption;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 static ENGINE: ArcSwapOption<Engine> = ArcSwapOption::const_empty();
 
@@ -75,27 +75,57 @@ pub fn compile(dir: &Path) -> io::Result<Engine> {
     Ok(Engine::new_with_filter_set(set))
 }
 
-pub fn install(mut engine: Engine, resource_json: &[u8]) -> io::Result<()> {
-    engine.use_resources(resources(resource_json)?);
+/// What ships in the APK: brotli-compressed JSON.
+#[derive(Serialize, Deserialize)]
+pub struct Bundle { pub resources: String, pub lists: BTreeMap<String, String> }
+
+const LISTS: &str = "lists";
+const RESOURCES: &str = "resources.json";
+const ENGINE_FILE: &str = "engine.dat";
+
+fn install(dir: &Path, mut engine: Engine) -> io::Result<()> {
+    engine.use_resources(resources(&fs::read(dir.join(RESOURCES))?)?);
     ENGINE.store(Some(Arc::new(engine)));
     Ok(())
 }
 
-/// Loads an engine produced by [`compile`] and `serialize`.
-pub fn load(data: &[u8], resource_json: &[u8]) -> io::Result<()> {
+/// Loads the engine cached in `dir` by an earlier [`rebuild`].
+pub fn load(dir: &Path) -> io::Result<()> {
     let mut engine = Engine::default();
-    engine.deserialize(data).map_err(|e| io::Error::other(format!("{e:?}")))?;
-    install(engine, resource_json)
+    engine.deserialize(&fs::read(dir.join(ENGINE_FILE))?).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    install(dir, engine)
 }
 
-/// Compiles, activates and caches freshly downloaded lists.
-pub fn rebuild(dir: &Path, resource_json: &[u8], cache: &Path) -> io::Result<()> {
-    let engine = compile(dir)?;
-    let tmp = cache.with_extension("tmp");
-    fs::write(&tmp, engine.serialize())?;
-    fs::rename(&tmp, cache)?;
-    install(engine, resource_json)
+/// Unpacks the lists that came with this version of the app and compiles
+/// them. Lists the user has switched off (not in `enabled`) are left out.
+pub fn unpack(dir: &Path, bundle: &[u8], enabled: &[String]) -> io::Result<()> {
+    let bundle: Bundle = serde_json::from_reader(io::BufReader::new(brotli::Decompressor::new(bundle, 4096)))?;
+    let lists = dir.join(LISTS);
+    let _ = fs::remove_dir_all(&lists);
+    fs::create_dir_all(&lists)?;
+    fs::write(dir.join(RESOURCES), bundle.resources)?;
+    for (name, text) in bundle.lists.iter().filter(|(n, _)| enabled.contains(n)) {
+        fs::write(lists.join(format!("{name}.txt")), text)?;
+    }
+    rebuild(dir)
 }
+
+/// Fetches fresh lists and activates them.
+pub async fn update(dir: &Path, sources: &[(String, String)]) -> io::Result<()> {
+    crate::update::fetch(&dir.join(LISTS), sources).await?;
+    rebuild(dir)
+}
+
+fn rebuild(dir: &Path) -> io::Result<()> {
+    let engine = compile(&dir.join(LISTS))?;
+    let (file, tmp) = (dir.join(ENGINE_FILE), dir.join("engine.tmp"));
+    fs::write(&tmp, engine.serialize())?;
+    fs::rename(&tmp, file)?;
+    install(dir, engine)
+}
+
+/// Turns blocking off, e.g. when every list is disabled.
+pub fn unload() { ENGINE.store(None) }
 
 #[derive(Debug, PartialEq)]
 pub enum Verdict {

@@ -1,0 +1,363 @@
+package app.nazowser.web
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Color
+import android.media.MediaCodecList
+import android.net.Uri
+import android.os.Message
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.CustomHeader
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ScriptHandler
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.nazowser.App
+import app.nazowser.BuildConfig
+import app.nazowser.core.Db
+import app.nazowser.core.Native
+import app.nazowser.core.Saver
+import app.nazowser.core.Settings
+import app.nazowser.download.Downloads
+import org.json.JSONObject
+
+private fun has(feature: String) = WebViewFeature.isFeatureSupported(feature)
+
+/** The page view. All dependence on Android's WebView engine is in this file. */
+@SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
+class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: Tab) : WebView(wrapper) {
+    val bridge = Bridge(this, tab)
+    private val fixed = ArrayList<ScriptHandler>()
+    /** Scriptlets by origin, oldest first. */
+    private val scriptlets = LinkedHashMap<String, ScriptHandler?>(16, 0.75f, true)
+
+    init {
+        setBackgroundColor(Color.TRANSPARENT)
+        isNestedScrollingEnabled = true
+        overScrollMode = View.OVER_SCROLL_NEVER
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        // Do not tell every site which app this is.
+        if (has(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+        if (has(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)) WebSettingsCompat.setDownloadFaviconsEnabled(settings, false)
+        if (has(WebViewFeature.PAYMENT_REQUEST)) WebSettingsCompat.setPaymentRequestEnabled(settings, true)
+        if (has(WebViewFeature.WEB_AUTHENTICATION)) WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        applyIdentity()
+        applySettings()
+        webViewClient = Client(tab)
+        webChromeClient = Chrome(tab)
+        setDownloadListener { url, agent, disposition, mime, length ->
+            Downloads.request(url, agent, disposition, mime, length, tab)
+        }
+        setOnLongClickListener { longPress() }
+        bridge.install()
+    }
+
+    private fun longPress(): Boolean {
+        val hit = hitTestResult
+        val type = hit.type
+        if (type !in setOf(HitTestResult.SRC_ANCHOR_TYPE, HitTestResult.IMAGE_TYPE, HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) return false
+        val reply = object : android.os.Handler(Tabs.main.looper) {
+            override fun handleMessage(m: Message) {
+                val link = m.data.getString("url") ?: hit.extra.takeIf { type == HitTestResult.SRC_ANCHOR_TYPE }
+                val image = m.data.getString("src") ?: hit.extra.takeIf { type != HitTestResult.SRC_ANCHOR_TYPE }
+                Prompts.link.value = Prompts.Link(link, image, m.data.getString("title").orEmpty(), tab)
+            }
+        }
+        requestFocusNodeHref(reply.obtainMessage())
+        return true
+    }
+
+    fun base(context: Context) { wrapper.baseContext = context }
+
+    /** Chromium pauses pages whose window is hidden; let the playing one go on. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        val keep = Settings.now.background && tab.media?.playing == true
+        super.onWindowVisibilityChanged(if (keep) VISIBLE else visibility)
+    }
+
+    fun go(url: String) {
+        prepare(url)
+        loadUrl(url)
+    }
+
+    // ---- Identity -------------------------------------------------------
+
+    fun applyIdentity() {
+        val chrome = Regex("Chrome/(\\d+)").find(WebSettings.getDefaultUserAgent(App.it))?.groupValues?.get(1) ?: "145"
+        val system = if (tab.desktop) "X11; Linux x86_64" else "Linux; Android 10; K"
+        val mobile = if (tab.desktop) "" else " Mobile"
+        settings.userAgentString = "Mozilla/5.0 ($system) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome.0.0.0$mobile Safari/537.36"
+        if (has(WebViewFeature.USER_AGENT_METADATA)) {
+            fun brand(name: String, version: String) = UserAgentMetadata.BrandVersion.Builder().setBrand(name).setMajorVersion(version).setFullVersion("$version.0.0.0").build()
+            val m = UserAgentMetadata.Builder(WebSettingsCompat.getUserAgentMetadata(settings))
+                .setBrandVersionList(listOf(brand("Chromium", chrome), brand("Nazowser", BuildConfig.VERSION_NAME.substringBefore('.')), brand("Not_A Brand", "99")))
+                .setMobile(!tab.desktop)
+            if (tab.desktop) m.setPlatform("Linux")
+            WebSettingsCompat.setUserAgentMetadata(settings, m.build())
+        }
+    }
+
+    private fun applySettings() {
+        val p = Settings.now
+        if (has(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, p.darkPages)
+        // Going back is instant when the page is still there. Costs memory,
+        // so only one page and not for long.
+        if (has(WebViewFeature.BACK_FORWARD_CACHE)) {
+            WebSettingsCompat.setBackForwardCacheEnabled(settings, true)
+            if (has(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS)) WebSettingsCompat.getBackForwardCacheSettings(settings).run {
+                maxPagesInCache = 1
+                timeoutSeconds = 120
+            }
+        }
+        // Do not preload pages nobody has opened while saving data.
+        if (has(WebViewFeature.SPECULATIVE_LOADING)) WebSettingsCompat.setSpeculativeLoadingStatus(
+            settings, if (p.saver == Saver.OFF) WebSettingsCompat.SPECULATIVE_LOADING_PRERENDER_ENABLED else WebSettingsCompat.SPECULATIVE_LOADING_DISABLED,
+        )
+        if (has(WebViewFeature.CUSTOM_REQUEST_HEADERS) && has(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(this).run {
+            clearCustomHeader("Save-Data")
+            if (p.saver != Saver.OFF) addCustomHeader(CustomHeader("Save-Data", "on", setOf("*")))
+        }
+    }
+
+    // ---- Scripts --------------------------------------------------------
+
+    fun installScripts(url: String) {
+        if (!has(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val p = Settings.now
+        val config = JSONObject()
+            .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
+            .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
+            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking)
+        fun script(name: String) = App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
+        fixed += WebViewCompat.addDocumentStartJavaScript(this, script("page"), setOf("*"))
+        fixed += bridge.addScript(script("content"))
+        // Players embedded in other sites.
+        for (origin in listOf("https://www.youtube.com", "https://www.youtube-nocookie.com")) register(origin)
+        if (url.isNotEmpty()) prepare(url)
+    }
+
+    /** Settings changed: replace the scripts and load the page again. */
+    fun refresh() {
+        applySettings()
+        fixed.forEach { it.remove() }
+        fixed.clear()
+        scriptlets.values.forEach { it?.remove() }
+        scriptlets.clear()
+        installScripts(tab.url)
+        if (!tab.home) reload()
+    }
+
+    /** Registers the scriptlets for the site `url` is on, before it loads. */
+    fun prepare(url: String) {
+        if (!url.startsWith("http")) return
+        val u = Uri.parse(url)
+        val host = u.host ?: return
+        register("${u.scheme}://$host" + if (u.port > 0) ":${u.port}" else "")
+    }
+
+    private fun register(origin: String) {
+        if (!has(WebViewFeature.DOCUMENT_START_SCRIPT) || scriptlets.containsKey(origin)) return
+        val code = Blocker.cosmetics("$origin/")?.optString("script").orEmpty()
+        scriptlets[origin] = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(this, code, setOf(origin)) }.getOrNull()
+        while (scriptlets.size > 24) scriptlets.entries.first().let { it.value?.remove(); scriptlets.remove(it.key) }
+    }
+
+    fun dispose() {
+        (parent as? ViewGroup)?.removeView(this)
+        stopLoading()
+        webChromeClient = null
+        base(App.it)
+        destroy()
+    }
+}
+
+/** Which formats this phone decodes without using the CPU. */
+private object Codecs {
+    private fun hardware(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
+        !it.isEncoder && it.isHardwareAccelerated && it.supportedTypes.any { t -> t.equals(mime, true) }
+    }
+    val av1 by lazy { hardware("video/av01") }
+    val vp9 by lazy { hardware("video/x-vnd.on2.vp9") }
+}
+
+/** Messages to and from `assets/js/content.js`. Nothing in them is trusted. */
+class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompat.WebMessageListener {
+    /** The frame that plays, or else the top one. */
+    private var media: JavaScriptReplyProxy? = null
+    private var top: JavaScriptReplyProxy? = null
+    private val isolated = has(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)
+    private val world by lazy { WebViewCompat.getExecutionWorld(view, "nazowser") }
+
+    fun install() {
+        if (isolated) WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), world, this)
+        else if (has(WebViewFeature.WEB_MESSAGE_LISTENER)) WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), this)
+    }
+    fun addScript(code: String): ScriptHandler =
+        if (isolated) WebViewCompat.addJavaScriptOnEvent(view, code, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, setOf("*"), world)
+        else WebViewCompat.addDocumentStartJavaScript(view, code, setOf("*"))
+
+    fun send(message: String) { (media ?: top)?.let { runCatching { it.postMessage(message) } } }
+    fun sendTop(message: String) { top?.let { runCatching { it.postMessage(message) } } }
+
+    override fun onPostMessage(web: WebView, message: androidx.webkit.WebMessageCompat, origin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
+        val text = message.data ?: return
+        if (text.length > 1_500_000) return
+        val m = runCatching { JSONObject(text) }.getOrNull() ?: return
+        if (isMainFrame) top = reply
+        fun answer(o: JSONObject?) { if (o != null && tab.view == view) runCatching { reply.postMessage(o.toString()) } }
+        when (m.optString("t")) {
+            "page" -> {
+                // The frame's own origin decides the rules, not what it claims.
+                val path = m.optString("url").take(2048).takeIf { hostOf(it) == origin.host } ?: "$origin/"
+                val page = tab.page
+                Tabs.work({ if (Blocker.active(page)) Blocker.cosmetics(path) else null }) { c ->
+                    c?.remove("script")
+                    answer(c?.put("t", "cosmetics"))
+                }
+            }
+            "generic" -> Tabs.work({ Native.genericCss(text) }) { css ->
+                if (!css.isNullOrEmpty()) answer(JSONObject().put("t", "css").put("css", css))
+            }
+            "segments" -> {
+                val id = m.optString("id")
+                if (id.length == 11) Tabs.work({ Blocker.segments(id) }) { list ->
+                    if (list != null) answer(JSONObject().put("t", "segments").put("id", id).put("list", org.json.JSONArray(list)))
+                }
+            }
+            "skipped" -> Prompts.skipped.value = Prompts.Skipped(m.optString("category").take(20), m.optInt("seconds"), SystemClock.elapsedRealtime())
+            "media" -> {
+                media = reply
+                Tabs.onMedia(tab, Media(
+                    m.optBoolean("playing"), m.optString("title").take(200), m.optString("artist").take(200), m.optString("art").take(2000),
+                    m.optLong("position"), m.optLong("duration"), m.optDouble("rate", 1.0).toFloat(), m.optInt("width") > 0, SystemClock.elapsedRealtime(),
+                ))
+            }
+            "media-gone" -> if (media != null) { media = null; Tabs.onMedia(tab, null) }
+            "blob" -> Downloads.blobPart(m)
+        }
+    }
+}
+
+private class Client(private val tab: Tab) : WebViewClient() {
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = Blocker.intercept(tab, request).also {
+        // Redirects and scripts can reach a site without asking us first.
+        if (it == null && (request.isForMainFrame || request.requestHeaders["Accept"]?.startsWith("text/html") == true)) {
+            val url = request.url.toString()
+            if (request.isForMainFrame) tab.page = url
+            Tabs.main.post { tab.view?.prepare(url) }
+        }
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        return when (request.url.scheme) {
+            "http", "https" -> { if (request.isForMainFrame) tab.view?.prepare(url); false }
+            "about", "data", "blob" -> false
+            else -> { if (request.hasGesture() || request.isForMainFrame) Prompts.external(url, tab); true }
+        }
+    }
+
+    override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+        tab.url = url
+        tab.page = url
+        tab.loading = true
+        tab.error = null
+        tab.media = null
+        tab.resetCount()
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        tab.url = url
+        tab.page = url
+        tab.canBack = view.canGoBack()
+        tab.canForward = view.canGoForward()
+        if (!isReload && url.startsWith("http")) Db.visit(url, view.title.orEmpty().ifBlank { url })
+    }
+
+    override fun onPageCommitVisible(view: WebView, url: String) { tab.popupOf = null }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        tab.loading = false
+        tab.canBack = view.canGoBack()
+        tab.canForward = view.canGoForward()
+        Tabs.save()
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) { tab.error = error.description.toString(); tab.loading = false }
+    }
+
+    /** The page's process crashed or was killed for memory; keep the browser. */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        val dead = Tabs.list.filter { it.view != null }
+        dead.forEach { t -> t.view?.dispose(); t.view = null; t.media = null; t.loading = false; t.fullscreen = null }
+        if (Tabs.visible) Tabs.current.let { if (!it.home) Tabs.wake(it) }
+        return true
+    }
+}
+
+private class Chrome(private val tab: Tab) : WebChromeClient() {
+    override fun onProgressChanged(view: WebView, p: Int) { tab.progress = p / 100f; if (p >= 100) tab.loading = false }
+    override fun onReceivedTitle(view: WebView, title: String?) {
+        tab.title = title.orEmpty()
+        if (tab.url.startsWith("http") && tab.title.isNotBlank()) Db.retitle(tab.url, tab.title)
+    }
+
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, result: Message): Boolean {
+        if (!isUserGesture) { tab.count(); return false }
+        val child = Tabs.popup(tab.url)
+        (result.obj as WebView.WebViewTransport).webView = child.view
+        result.sendToTarget()
+        return true
+    }
+    override fun onCloseWindow(window: WebView) { Tabs.close(tab, undo = false) }
+
+    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+        if (tab.fullscreen != null) return callback.onCustomViewHidden()
+        tab.fullscreenDone = callback
+        tab.fullscreen = view
+    }
+    override fun onHideCustomView() { tab.fullscreen = null; tab.fullscreenDone = null }
+
+    override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean = Prompts.files(done, params)
+    override fun onPermissionRequest(request: PermissionRequest) = Prompts.permission(request)
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) = Prompts.location(origin, callback)
+    override fun getDefaultVideoPoster(): android.graphics.Bitmap = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ALPHA_8)
+}
+
+/** Requests made by service workers belong to no tab we could name. */
+fun watchServiceWorkers() = ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest) = Blocker.intercept(null, request)
+})

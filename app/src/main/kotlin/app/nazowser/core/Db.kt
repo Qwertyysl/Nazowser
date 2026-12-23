@@ -1,0 +1,123 @@
+package app.nazowser.core
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.Executors
+
+data class Page(val url: String, val title: String, val time: Long = 0)
+data class Dial(val id: Long, val title: String, val url: String, val color: Int)
+data class SavedTab(val id: Long, val url: String, val title: String)
+
+/** History, bookmarks, speed dial and open tabs. */
+object Db {
+    private lateinit var helper: SQLiteOpenHelper
+    val db: SQLiteDatabase get() = helper.writableDatabase
+    /** Runs writes in order, off the main thread. */
+    val io = Executors.newSingleThreadExecutor { Thread(it, "db") }
+
+    val dials = MutableStateFlow<List<Dial>>(emptyList())
+    val bookmarks = MutableStateFlow<List<Page>>(emptyList())
+
+    fun init(context: Context) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 1) {
+            override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX history_time ON history(time)")
+                db.execSQL("CREATE TABLE bookmarks(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE dials(id INTEGER PRIMARY KEY AUTOINCREMENT, pos INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, color INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE tabs(id INTEGER PRIMARY KEY, pos INTEGER NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL)")
+                db.execSQL(
+                    "CREATE TABLE downloads(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, " +
+                        "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
+                        "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
+                )
+                listOf(
+                    Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
+                    Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
+                    Triple("Shopee", "https://shopee.com.my/", 0xFFF4511E), Triple("TikTok", "https://www.tiktok.com/", 0xFF424242),
+                    Triple("Reddit", "https://www.reddit.com/", 0xFFFB8C00), Triple("Wikipedia", "https://ms.wikipedia.org/", 0xFF546E7A),
+                ).forEachIndexed { i, (t, u, c) ->
+                    db.execSQL("INSERT INTO dials(pos,title,url,color) VALUES(?,?,?,?)", arrayOf<Any>(i, t, u, c.toInt()))
+                }
+            }
+            override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+        }
+        io.execute { loadDials(); loadBookmarks() }
+    }
+
+    fun <T> query(sql: String, vararg args: String, row: (Cursor) -> T): List<T> =
+        db.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(row(c)) } }
+
+    private fun page(c: Cursor) = Page(c.getString(0), c.getString(1), c.getLong(2))
+
+    // History
+
+    fun visit(url: String, title: String) = io.execute {
+        db.execSQL(
+            "INSERT INTO history VALUES(?1,?2,?3,1) ON CONFLICT(url) DO UPDATE SET title=?2, time=?3, visits=visits+1",
+            arrayOf<Any>(url, title, System.currentTimeMillis()),
+        )
+    }
+    fun retitle(url: String, title: String) = io.execute { db.execSQL("UPDATE history SET title=? WHERE url=?", arrayOf(title, url)) }
+    fun history(match: String): List<Page> = query(
+        "SELECT url,title,time FROM history WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\' ORDER BY time DESC LIMIT 500", like(match), row = ::page,
+    )
+    fun suggest(match: String): List<Page> = query(
+        "SELECT url,title,0 FROM (SELECT url,title,1000000 AS w FROM bookmarks UNION ALL SELECT url,title,visits AS w FROM history) " +
+            "WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\' GROUP BY url ORDER BY MAX(w) DESC LIMIT 8", like(match), row = ::page,
+    )
+    fun forget(url: String) = io.execute { db.delete("history", "url=?", arrayOf(url)) }
+    fun clearHistory() = io.execute { db.delete("history", null, null) }
+    private fun like(s: String) = "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+    // Bookmarks
+
+    private fun loadBookmarks() { bookmarks.value = query("SELECT url,title,time FROM bookmarks ORDER BY time DESC", row = ::page) }
+    fun bookmark(url: String, title: String) = io.execute {
+        db.execSQL("INSERT OR REPLACE INTO bookmarks VALUES(?,?,?)", arrayOf<Any>(url, title, System.currentTimeMillis()))
+        loadBookmarks()
+    }
+    fun unbookmark(url: String) = io.execute { db.delete("bookmarks", "url=?", arrayOf(url)); loadBookmarks() }
+
+    // Speed dial
+
+    private fun loadDials() {
+        dials.value = query("SELECT id,title,url,color FROM dials ORDER BY pos,id") { Dial(it.getLong(0), it.getString(1), it.getString(2), it.getInt(3)) }
+    }
+    /** Adds a tile when `id` is 0, else changes it. */
+    fun saveDial(d: Dial) = io.execute {
+        val v = ContentValues().apply { put("title", d.title); put("url", d.url); put("color", d.color) }
+        if (d.id == 0L) {
+            v.put("pos", (dials.value.size + 1) * 1000)
+            db.insert("dials", null, v)
+        } else db.update("dials", v, "id=?", arrayOf("${d.id}"))
+        loadDials()
+    }
+    fun removeDial(id: Long) = io.execute { db.delete("dials", "id=?", arrayOf("$id")); loadDials() }
+    fun orderDials(list: List<Dial>) {
+        dials.value = list
+        io.execute {
+            transaction { list.forEachIndexed { i, d -> db.execSQL("UPDATE dials SET pos=? WHERE id=?", arrayOf<Any>(i, d.id)) } }
+        }
+    }
+
+    // Tabs
+
+    fun saveTabs(tabs: List<SavedTab>) = io.execute {
+        transaction {
+            db.delete("tabs", null, null)
+            tabs.forEachIndexed { i, t -> db.execSQL("INSERT INTO tabs VALUES(?,?,?,?)", arrayOf<Any>(t.id, i, t.url, t.title)) }
+        }
+    }
+    fun tabs(): List<SavedTab> = query("SELECT id,url,title FROM tabs ORDER BY pos") { SavedTab(it.getLong(0), it.getString(1), it.getString(2)) }
+
+    private inline fun transaction(body: () -> Unit) {
+        db.beginTransaction()
+        try { body(); db.setTransactionSuccessful() } finally { db.endTransaction() }
+    }
+}

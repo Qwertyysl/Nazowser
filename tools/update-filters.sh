@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refreshes the filter engine and scriptlets bundled in the APK.
+# Refreshes the filter lists and scriptlets bundled in the APK.
 # The app also updates its lists by itself; this only sets the starting point.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +21,6 @@ PY
 done
 
 curl -fsSL "https://codeload.github.com/gorhill/uBlock/tar.gz/$UBLOCK_REV" | tar xz -C "$WORK/ublock" --strip-components=1
-node tools/build-resources.mjs "$WORK/ublock" "$ASSETS/resources.json"
-cargo run --quiet --release --manifest-path rust/Cargo.toml --bin compile-filters -- \
-    "$WORK/lists" "$ASSETS/resources.json" "$ASSETS/engine.dat"
+node tools/build-resources.mjs "$WORK/ublock" "$WORK/resources.json"
+cargo run --quiet --profile host --manifest-path rust/Cargo.toml --bin pack-filters -- \
+    "$WORK/lists" "$WORK/resources.json" "$ASSETS/filters.br"

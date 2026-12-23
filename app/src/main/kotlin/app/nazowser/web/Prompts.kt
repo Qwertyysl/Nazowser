@@ -1,0 +1,82 @@
+package app.nazowser.web
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import app.nazowser.App
+import app.nazowser.download.Offer
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Questions a page or the engine has for the user; the UI answers them. */
+object Prompts {
+    class Link(val url: String?, val image: String?, val title: String, val tab: Tab)
+    data class Skipped(val category: String, val seconds: Int, val at: Long)
+    class Ask(val text: String, val android: List<String>, val answer: (Boolean) -> Unit)
+    class Files(val intent: Intent, val done: (Array<Uri>?) -> Unit)
+
+    val link = MutableStateFlow<Link?>(null)
+    val skipped = MutableStateFlow<Skipped?>(null)
+    val ask = MutableStateFlow<Ask?>(null)
+    val files = MutableStateFlow<Files?>(null)
+    val download = MutableStateFlow<Offer?>(null)
+    val message = MutableStateFlow<String?>(null)
+
+    fun files(done: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        val intent = params.createIntent()
+        if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        files.value?.done?.invoke(null)
+        files.value = Files(intent) { done.onReceiveValue(it); files.value = null }
+        return true
+    }
+
+    fun permission(request: PermissionRequest) {
+        val names = request.resources.mapNotNull {
+            when (it) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "mikrofon" to Manifest.permission.RECORD_AUDIO
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "kamera" to Manifest.permission.CAMERA
+                else -> null
+            }
+        }
+        // Protected media needs no permission from the system or the user.
+        if (names.isEmpty()) {
+            if (request.resources.all { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }) request.grant(request.resources) else request.deny()
+            return
+        }
+        replace(Ask("${request.origin.host} mahu guna ${names.joinToString(" dan ") { it.first }}.", names.map { it.second }) { yes ->
+            if (yes) request.grant(request.resources) else request.deny()
+        })
+    }
+
+    fun location(origin: String, callback: GeolocationPermissions.Callback) =
+        replace(Ask("${hostOf(origin)} mahu tahu lokasi kau.", listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            callback.invoke(origin, it, false)
+        })
+
+    private fun replace(a: Ask) { ask.value?.answer?.invoke(false); ask.value = a }
+
+    /** Links that belong to another app: `tel:`, `intent:`, `whatsapp:`... */
+    fun external(url: String, tab: Tab) {
+        val intent = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return
+        // A page must not reach into parts of apps that are not meant for links.
+        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        intent.component = null
+        intent.selector = null
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.removeFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        replace(Ask("${hostOf(tab.url).ifEmpty { "Laman ini" }} mahu buka app lain.", emptyList()) { yes ->
+            if (!yes) return@Ask
+            try { App.it.startActivity(intent) } catch (_: ActivityNotFoundException) {
+                if (fallback != null) tab.load(fallback) else message.value = "Tiada app untuk pautan ini"
+            } catch (_: SecurityException) { message.value = "App itu tidak boleh dibuka" }
+        })
+    }
+
+    fun granted(permission: String) = App.it.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+}

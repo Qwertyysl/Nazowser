@@ -34,7 +34,8 @@ const WARMUP: Duration = Duration::from_millis(500);
 const BASELINE: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_millis(250);
 const WINDOW: usize = 8;
-const MAX_FAILURES: u32 = 6;
+/// Whole-file restarts for servers that cannot resume.
+const RESTARTS: u32 = 3;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Params {
@@ -45,8 +46,12 @@ pub struct Params {
     pub connections: usize,
     /// Where progress is kept so the download survives a restart.
     pub state: PathBuf,
+    /// Keep retrying this many seconds without receiving anything.
+    #[serde(default = "two_minutes")]
+    pub patience: u64,
 }
 fn sixteen() -> usize { 16 }
+fn two_minutes() -> u64 { 120 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -82,6 +87,8 @@ pub struct Status {
     pub resumable: bool,
     pub segments: Vec<[u64; 3]>,
     pub error: Option<String>,
+    /// The failure was the connection's fault, so trying again later may work.
+    pub transient: bool,
 }
 
 struct Meter { samples: Vec<(Instant, u64)>, normal: u64, boosted: u64 }
@@ -102,6 +109,9 @@ pub struct Job {
     /// Lowered when the server refuses more connections.
     limit: AtomicUsize,
     retries: AtomicUsize,
+    transient: AtomicBool,
+    /// When data last arrived.
+    alive: Mutex<Instant>,
     stop: AtomicBool,
     wake: Notify,
     meter: Mutex<Meter>,
@@ -140,6 +150,8 @@ pub fn start(id: i64, params: Params, file: File) {
         active: AtomicUsize::new(0),
         limit: AtomicUsize::new(params.connections.clamp(1, 16)),
         retries: AtomicUsize::new(0),
+        transient: AtomicBool::new(false),
+        alive: Mutex::new(Instant::now()),
         stop: AtomicBool::new(false),
         wake: Notify::new(),
         meter: Mutex::new(Meter { samples: vec![], normal: 0, boosted: 0 }),
@@ -152,6 +164,15 @@ pub fn start(id: i64, params: Params, file: File) {
 /// Stops the transfer but keeps what is needed to resume.
 pub fn pause(id: i64) {
     if let Some(j) = JOBS.lock().unwrap().get(&id) { j.halt() }
+}
+
+/// The network changed: drop dead sockets and retry now instead of waiting
+/// for timeouts.
+pub fn nudge() {
+    for j in JOBS.lock().unwrap().values() {
+        // Without range support a new connection would mean starting over.
+        if j.resumable.load(Relaxed) { j.wake.notify_waiters() }
+    }
 }
 
 /// Forgets a job; the caller owns the file and deletes it if needed.
@@ -168,6 +189,14 @@ impl Job {
     fn halt(&self) {
         self.stop.store(true, Relaxed);
         self.wake.notify_waiters();
+    }
+
+    /// Nothing has arrived for longer than we are willing to wait.
+    fn exhausted(&self) -> bool {
+        self.transient.store(true, Relaxed);
+        let out = self.alive.lock().unwrap().elapsed().as_secs() >= self.params.patience;
+        if !out { self.transient.store(false, Relaxed) }
+        out
     }
 
     fn stopped(&self) -> bool { self.stop.load(Relaxed) }
@@ -193,6 +222,7 @@ impl Job {
             segments: self.segments.lock().unwrap().iter().filter(|s| s.end != u64::MAX)
                 .map(|s| [s.start, s.pos, s.end]).collect(),
             error: self.error.lock().unwrap().clone(),
+            transient: self.transient.load(Relaxed),
         }
     }
 
@@ -216,7 +246,7 @@ impl Job {
         let _ = tokio::task::spawn_blocking({ let f = self.file.clone(); move || f.sync_all() }).await;
         self.save();
         match result {
-            Ok(()) if self.stopped() => self.finish(Phase::Paused, None),
+            _ if self.stopped() => self.finish(Phase::Paused, None),
             Ok(()) => { let _ = fs::remove_file(&self.params.state); self.finish(Phase::Done, None) }
             Err(e) => self.finish(Phase::Failed, Some(e)),
         }
@@ -229,7 +259,7 @@ impl Job {
 
         let ticker = tokio::spawn(self.clone().measure());
         let result = if self.resumable.load(Relaxed) { self.clone().segmented(first).await }
-            else { self.single(first).await };
+            else { self.sequential(first).await };
         ticker.abort();
         result?;
 
@@ -251,7 +281,7 @@ impl Job {
                 Err(Fail::Fatal(e)) => return Err(e),
                 Err(Fail::Retry(e) | Fail::Refused(e)) => {
                     failures += 1;
-                    if failures >= MAX_FAILURES { return Err(e) }
+                    if self.exhausted() { return Err(e) }
                     self.pause_for(failures).await;
                 }
             }
@@ -327,7 +357,23 @@ impl Job {
         }
     }
 
-    /// No range support: a plain sequential download.
+    /// No range support: a failure means starting over.
+    async fn sequential(&self, mut first: (Response, usize)) -> Result<(), String> {
+        for attempt in 1.. {
+            let r = self.single(first).await.and_then(|()| match self.known_total() {
+                Some(t) if !self.stopped() && self.done() != t => Err("connection closed early".into()),
+                _ => Ok(()),
+            });
+            match r {
+                Err(e) if attempt > RESTARTS => { self.transient.store(true, Relaxed); return Err(e) }
+                Err(_) if !self.stopped() => self.pause_for(attempt).await,
+                r => return r,
+            }
+            first = self.open_first().await?;
+        }
+        unreachable!()
+    }
+
     async fn single(&self, (response, _): (Response, usize)) -> Result<(), String> {
         self.active.store(1, Relaxed);
         let r = self.receive(response, 0).await;
@@ -367,9 +413,9 @@ impl Job {
         }
         *self.phase.lock().unwrap() = Phase::Running;
 
-        let mut lost = 0;
+        let mut lost = 0u32;
         loop {
-            while !self.stopped() && workers.len() < self.limit.load(Relaxed) && self.has_work() {
+            while !self.stopped() && !self.transient.load(Relaxed) && workers.len() < self.limit.load(Relaxed) && self.has_work() {
                 workers.spawn(self.clone().worker(None));
             }
             match workers.join_next().await {
@@ -377,7 +423,9 @@ impl Job {
                 Some(Ok(Err(e))) => {
                     lost += 1;
                     last = Err(e);
-                    if lost >= MAX_FAILURES && workers.is_empty() { return last }
+                    // A worker only gives up when its error is permanent or
+                    // our patience has run out; the others may be fine.
+                    if workers.is_empty() && (lost > 16 || self.transient.load(Relaxed)) { return last }
                     self.pause_for(1).await;
                 }
                 Some(Err(e)) => return Err(e.to_string()),
@@ -446,7 +494,7 @@ impl Job {
                     Err(Fail::Fatal(e)) => { self.release(index); return Err(e) }
                     Err(Fail::Retry(e) | Fail::Refused(e)) => {
                         failures += 1;
-                        if failures >= MAX_FAILURES { self.release(index); return Err(e) }
+                        if self.exhausted() { self.release(index); return Err(e) }
                     }
                 }
                 if seg.pos > before { failures = failures.min(1) }
@@ -461,7 +509,7 @@ impl Job {
     async fn pause_for(&self, failures: u32) {
         if self.stopped() { return }
         self.retries.fetch_add(1, Relaxed);
-        let _ = timeout(Duration::from_millis(250 << failures.min(5)), self.wake.notified()).await;
+        let _ = timeout(Duration::from_millis(250 << failures.min(4)), self.wake.notified()).await;
     }
 
     async fn fetch(&self, index: usize) -> Result<(), Fail> {
@@ -492,6 +540,7 @@ impl Job {
             let (ended, err) = match chunk {
                 Ok(Some(c)) => {
                     self.received.fetch_add(c.len() as u64, Relaxed);
+                    *self.alive.lock().unwrap() = Instant::now();
                     buf.extend_from_slice(&c);
                     (false, None)
                 }
@@ -537,7 +586,7 @@ impl Job {
 
     async fn measure(self: Arc<Self>) {
         let mut ticks = 0u32;
-        loop {
+        for tick in 1u32.. {
             {
                 let mut m = self.meter.lock().unwrap();
                 m.samples.push((Instant::now(), self.received.load(Relaxed)));
@@ -552,7 +601,7 @@ impl Job {
                     }
                 }
             }
-            if ticks % 8 == 7 { self.save() }
+            if tick % 8 == 0 { self.save() }
             sleep(TICK).await;
         }
     }

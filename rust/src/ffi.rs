@@ -9,11 +9,11 @@ use jni::{
     Env, EnvUnowned,
     errors::{Error, LogErrorAndDefault},
     objects::{JByteArray, JClass, JString},
-    sys::{jboolean, jint, jlong},
+    sys::{jboolean, jdouble, jint, jlong},
 };
 use serde::Deserialize;
 
-use crate::{dns, download, filters, net::rt, proxy, saver, sponsor, update};
+use crate::{dns, download, filters, net::rt, proxy, saver, sponsor};
 
 type R<T> = Result<T, Error>;
 
@@ -43,18 +43,23 @@ macro_rules! native {
 }
 
 native! {
-    Java_app_nazowser_core_Native_loadFilters(env, engine: JByteArray<'l>, resources: JByteArray<'l>) -> jboolean {
-        let (e, r) = (env.convert_byte_array(&engine)?, env.convert_byte_array(&resources)?);
-        Ok(filters::load(&e, &r).is_ok() as _)
+    Java_app_nazowser_core_Native_loadFilters(env, dir: JString<'l>) -> jboolean {
+        Ok(filters::load(Path::new(&dir.try_to_string(env)?)).is_ok() as _)
     }
 
-    Java_app_nazowser_core_Native_updateFilters(env, dir: JString<'l>, sources: JString<'l>, resources: JByteArray<'l>, cache: JString<'l>) -> JString<'l> {
-        let (dir, sources, cache) = (dir.try_to_string(env)?, sources.try_to_string(env)?, cache.try_to_string(env)?);
-        let resources = env.convert_byte_array(&resources)?;
+    // `enabled` is a comma-separated list of ids.
+    Java_app_nazowser_core_Native_unpackFilters(env, dir: JString<'l>, bundle: JByteArray<'l>, enabled: JString<'l>) -> JString<'l> {
+        let enabled: Vec<String> = enabled.try_to_string(env)?.split(',').map(str::to_owned).collect();
+        let (dir, bundle) = (dir.try_to_string(env)?, env.convert_byte_array(&bundle)?);
+        outcome(env, filters::unpack(Path::new(&dir), &bundle, &enabled))
+    }
+
+    // `sources`: JSON [[id, url], ...]
+    Java_app_nazowser_core_Native_updateFilters(env, dir: JString<'l>, sources: JString<'l>) -> JString<'l> {
+        let (dir, sources) = (dir.try_to_string(env)?, sources.try_to_string(env)?);
         let run = || {
             let sources: Vec<(String, String)> = serde_json::from_str(&sources)?;
-            rt().block_on(update::fetch(Path::new(&dir), &sources))?;
-            filters::rebuild(Path::new(&dir), &resources, Path::new(&cache))
+            rt().block_on(filters::update(Path::new(&dir), &sources))
         };
         outcome(env, run())
     }
@@ -96,12 +101,16 @@ native! {
         outcome(env, rt().block_on(dns::reset()))
     }
 
-    // "123" milliseconds, or "!message".
-    Java_app_nazowser_core_Native_testDns(env, server: JString<'l>) -> JString<'l> {
+    // Milliseconds of one lookup, or -1 when the server does not answer.
+    Java_app_nazowser_core_Native_probeDns(env, server: JString<'l>) -> jdouble {
         let json = server.try_to_string(env)?;
-        let run = || rt().block_on(dns::test(&serde_json::from_str(&json)?));
-        let r = run().map_or_else(|e| format!("!{e}"), |ms| ms.to_string());
-        text(env, Some(r))
+        let run = || rt().block_on(dns::probe(&json, &serde_json::from_str(&json)?));
+        Ok(run().unwrap_or(-1.0))
+    }
+
+    Java_app_nazowser_core_Native_endProbes(_env) -> () {
+        dns::end_probes();
+        Ok(())
     }
 
     Java_app_nazowser_core_Native_startProxy(_env) -> jint {
@@ -123,6 +132,11 @@ native! {
 
     Java_app_nazowser_core_Native_pauseDownload(_env, id: jlong) -> () {
         download::pause(id);
+        Ok(())
+    }
+
+    Java_app_nazowser_core_Native_nudgeDownloads(_env) -> () {
+        download::nudge();
         Ok(())
     }
 

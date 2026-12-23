@@ -97,6 +97,5 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.lifecycle.compose)
     implementation(libs.webkit)
-    implementation(libs.material.kolor)
     testImplementation(libs.junit)
 }
