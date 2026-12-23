@@ -3,6 +3,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val cargoHost = tasks.register<Exec>("cargoHost") {
+    workingDir = rootProject.file("rust")
+    commandLine("cargo", "build", "-q", "--profile", "host", "--lib")
+}
+
 android {
     namespace = "app.nazowser"
     compileSdk {
@@ -45,6 +50,17 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // The unit tests run the real app, Rust core included, on this machine.
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all {
+            it.dependsOn(cargoHost)
+            it.systemProperty("java.library.path", rootProject.file("rust/target/host").path)
+            it.systemProperty("nazo.shots", layout.buildDirectory.dir("shots").get().asFile.path)
+            it.maxHeapSize = "3g"
+        }
     }
 }
 
@@ -101,4 +117,7 @@ dependencies {
     implementation(libs.lifecycle.compose)
     implementation(libs.webkit)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.test)
 }

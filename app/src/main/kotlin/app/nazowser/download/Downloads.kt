@@ -153,6 +153,7 @@ object Downloads {
             }
             val params = JSONObject().put("url", d.url).put("headers", JSONObject(d.headers)).put("connections", d.connections).put("state", progress(d.id).path)
             val error = Native.startDownload(d.id, fd.detachFd(), params.toString())
+                ?: if (Native.downloadStatus(d.id) == null) "Muat turun tak dapat dimulakan" else null
             change(d.id) { copy(file = file, state = if (error == null) State.RUNNING else State.FAILED, error = error) }
         } catch (e: Exception) {
             change(d.id) { copy(state = State.FAILED, error = "Tak boleh simpan fail: ${e.message}") }

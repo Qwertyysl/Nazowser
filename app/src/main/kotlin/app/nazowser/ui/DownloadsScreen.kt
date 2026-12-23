@@ -43,10 +43,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -186,7 +186,8 @@ private fun RemoveDialog(question: String, onClose: () -> Unit, onRemove: (files
 /** Swipe right: off the list. Swipe left: delete the file as well. */
 @Composable
 private fun Swipe(d: Download, enabled: Boolean, content: @Composable () -> Unit) {
-    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * .4f })
+    // Not saved with the list: an entry brought back by "undo" starts afresh.
+    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled) { it * .4f } }
     LaunchedEffect(state.currentValue) {
         when (state.currentValue) {
             SwipeToDismissBoxValue.StartToEnd -> Downloads.removeLater(setOf(d.id), files = false)
@@ -194,9 +195,6 @@ private fun Swipe(d: Download, enabled: Boolean, content: @Composable () -> Unit
             SwipeToDismissBoxValue.Settled -> Unit
         }
     }
-    // Brought back by "undo".
-    val trash by Downloads.trash.collectAsState()
-    LaunchedEffect(trash) { if (trash == null && state.currentValue != SwipeToDismissBoxValue.Settled) state.reset() }
     SwipeToDismissBox(state, gesturesEnabled = enabled, backgroundContent = {
         val direction = state.dismissDirection
         val file = direction == SwipeToDismissBoxValue.EndToStart

@@ -131,7 +131,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
 
     val bar = @Composable {
         if (finding) FindBar(tab) { finding = false; tab.view?.clearMatches() }
-        else AddressBar(tab, p, onEdit = { editing = true }, onShield = { shield = true }, onTabs = { Tabs.capture(tab); go(Screen.TABS) }, onMenu = { menu = true })
+        else AddressBar(tab, p, onEdit = { editing = true }, onShield = { shield = true }, onTabs = { Tabs.capture(tab); go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
@@ -172,12 +172,12 @@ private fun PageView(tab: Tab) = AndroidView(
 )
 
 @Composable
-private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onShield: () -> Unit, onTabs: () -> Unit, onMenu: () -> Unit) {
+private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onShield: () -> Unit, onTabs: () -> Unit, onMenu: () -> Unit, onBookmarks: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val host = hostOf(tab.url)
     val on = p.blocking && host !in p.allowed
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (tab.home) Action(Icons.Star, "Penanda dan sejarah", onClick = { onMenu() }) else Action(Icons.Home, "Laman utama", onClick = tab::goHome)
+        if (tab.home) Action(Icons.Star, "Penanda dan sejarah", onClick = onBookmarks) else Action(Icons.Home, "Laman utama", onClick = tab::goHome)
         Row(
             Modifier.weight(1f).height(48.dp).clip(CircleShape).background(c.surfaceContainerHigh).clickable(onClickLabel = "Ubah alamat", onClick = onEdit),
             verticalAlignment = Alignment.CenterVertically,

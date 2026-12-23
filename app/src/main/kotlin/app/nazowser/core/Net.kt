@@ -2,8 +2,10 @@ package app.nazowser.core
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.DnsResolver
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.SystemClock
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -75,6 +78,21 @@ object Net {
                 onReconnect()
             }
         })
+    }
+
+    /** How long the system's own DNS takes to answer, in ms, or -1. */
+    suspend fun probeSystem(): Double {
+        val network = cm.activeNetwork ?: return -1.0
+        val start = SystemClock.elapsedRealtimeNanos()
+        val done = CompletableDeferred<Double>()
+        DnsResolver.getInstance().rawQuery(
+            network, "example.com", DnsResolver.CLASS_IN, DnsResolver.TYPE_A, DnsResolver.FLAG_NO_CACHE_LOOKUP or DnsResolver.FLAG_NO_CACHE_STORE, Runnable::run, null,
+            object : DnsResolver.Callback<ByteArray> {
+                override fun onAnswer(answer: ByteArray, code: Int) { done.complete((SystemClock.elapsedRealtimeNanos() - start) / 1e6) }
+                override fun onError(error: DnsResolver.DnsException) { done.complete(-1.0) }
+            },
+        )
+        return withTimeoutOrNull(5000) { done.await() } ?: -1.0
     }
 
     private suspend fun apply(server: DnsServer?) {

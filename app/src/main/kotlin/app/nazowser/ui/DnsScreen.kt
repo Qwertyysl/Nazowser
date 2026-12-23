@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +25,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -90,15 +88,20 @@ fun DnsScreen(p: Prefs, onBack: () -> Unit) {
     // connections stay open, so the number is one lookup's round trip.
     LaunchedEffect(all.size) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            try {
-                val eight = Dispatchers.IO.limitedParallelism(8)
-                while (true) {
-                    coroutineScope {
-                        all.forEach { s -> launch { val ms = withContext(eight) { Native.probeDns(s.json) }; samples[s.id] = (samples[s.id] ?: Samples()) + ms } }
+            withContext(Dispatchers.Default) {
+                try {
+                    val eight = Dispatchers.IO.limitedParallelism(8)
+                    // Each server is only written by its own coroutine.
+                    fun note(id: String, ms: Double) { samples[id] = (samples[id] ?: Samples()) + ms }
+                    while (true) {
+                        coroutineScope {
+                            launch { note("", runCatching { Net.probeSystem() }.getOrDefault(-1.0)) }
+                            all.forEach { s -> launch(eight) { note(s.id, Native.probeDns(s.json)) } }
+                        }
+                        delay(2000)
                     }
-                    delay(2000)
-                }
-            } finally { Dispatchers.IO.dispatch(kotlin.coroutines.EmptyCoroutineContext) { Native.endProbes() } }
+                } finally { Native.endProbes() }
+            }
         }
     }
 
@@ -117,7 +120,7 @@ fun DnsScreen(p: Prefs, onBack: () -> Unit) {
                 }
             }
             item("system") {
-                Entry("DNS sistem", "Ikut rangkaian atau Private DNS telefon. HTTP/3 kekal aktif.", p.dns.isEmpty(), false, null, {}) { Settings.update { copy(dns = "") } }
+                Entry("DNS sistem", "Ikut rangkaian atau Private DNS telefon. HTTP/3 kekal aktif.", p.dns.isEmpty(), false, { Latency(samples[""]) }, {}) { Settings.update { copy(dns = "") } }
             }
             if (best != null) item("best") {
                 Button({ Settings.update { copy(dns = best.id) } }, Modifier.fillMaxWidth(), enabled = p.dns != best.id && Net.dnsSupported) {
@@ -174,7 +177,7 @@ private fun Entry(
 private fun Latency(s: Samples?) {
     val ms = s?.ms
     when {
-        s == null || (ms == null && !s.dead) -> LoadingIndicator(Modifier.size(28.dp))
+        s == null || (ms == null && !s.dead) -> Text("mengukur…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         s.dead -> Text("tiada jawapan", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
         else -> Row(verticalAlignment = Alignment.CenterVertically) {
             val color = when { ms!! < 40 -> Color(0xFF2E9E4F); ms < 100 -> Color(0xFFD99A00); else -> Color(0xFFD9534F) }
