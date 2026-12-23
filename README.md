@@ -9,6 +9,8 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 - **Muat turun** 1 hingga 16 sambungan, kelajuan asal + tambahan booster ditunjuk secara langsung, sambung semula sendiri bila rangkaian putus.
 - **DNS** sendiri (DoH, DoT atau biasa) dengan bacaan ms secara langsung; yang paling laju di atas.
 - **Penjimat data**: gambar dikecilkan ikut skrin, kualiti video dihadkan.
+- **Sistem kerja web**: papan nombor untuk medan kuantiti dan harga dengan butang tukar 123 / ABC, kod daripada scanner masuk tanpa diubah, borang yang memulangkan fail, cetak atau simpan PDF, tetingkap baru, dan mesej yang jelas bila pelayan hantar halaman kosong.
+- **Kalkulator** terapung yang ditarik dari tepi, dengan formula sendiri seperti `untung = jual - kos`; jawapan boleh diisi terus ke laman.
 - **Statistik**: apa dan berapa banyak yang disekat, data gambar dan masa video yang dijimatkan, dengan graf 7, 30 dan 90 hari. Disimpan dalam telefon sahaja.
 - **Material 3**: bar alamat di atas atau bawah, senarai tab padat (jalur tab pilihan), tema, warna, dail besar di laman utama.
 

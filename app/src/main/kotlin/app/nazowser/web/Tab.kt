@@ -91,7 +91,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     fun reload() {
         error = null
         loading = true
-        view?.reload() ?: load(url)
+        val v = view
+        if (v == null || v.url?.startsWith("chrome-error:") == true) load(url) else v.reload()
     }
     fun stop() { view?.stopLoading(); loading = false }
 

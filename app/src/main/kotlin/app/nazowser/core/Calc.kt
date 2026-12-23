@@ -10,7 +10,9 @@ class CalcError(message: String) : Exception(message)
  * Exact decimal arithmetic for the calculator and saved formulas.
  *
  * A formula is one or more lines such as `untung = jual - kos`. Names it does
- * not work out itself are what the user has to fill in; they may have spaces.
+ * not work out itself are what the user has to fill in; they may have spaces,
+ * and a usual value: `pcs / pcs sebundle[50]`. A result called "baki" is what
+ * is left over, so anything but 0 there is a warning.
  */
 object Calc {
     private val precision = MathContext(24, RoundingMode.HALF_UP)
@@ -21,6 +23,7 @@ object Calc {
         "atas" to { a -> step(a, RoundingMode.CEILING) }, "bawah" to { a -> step(a, RoundingMode.FLOOR) },
         "sen5" to { a -> a[0].divide(BigDecimal("0.05"), 0, RoundingMode.HALF_UP) * BigDecimal("0.05") },
         "min" to { a -> a.min() }, "max" to { a -> a.max() }, "abs" to { a -> a[0].abs() },
+        "baki" to { a -> if (a.size != 2 || a[1].signum() == 0) throw CalcError("Tak boleh bahagi dengan 0") else a[0] - a[0].divide(a[1], 0, RoundingMode.FLOOR) * a[1] },
         "punca" to { a -> if (a[0].signum() < 0) throw CalcError("Punca nombor negatif") else BigDecimal(Math.sqrt(a[0].toDouble()), precision) },
         "jika" to { a -> if (a.size != 3) throw CalcError("jika(syarat, kalau ya, kalau tidak)") else if (a[0].signum() != 0) a[1] else a[2] },
     ).let { it + mapOf("round" to it.getValue("bundar"), "ceil" to it.getValue("atas"), "floor" to it.getValue("bawah"), "sqrt" to it.getValue("punca"), "if" to it.getValue("jika")) }
@@ -40,15 +43,28 @@ object Calc {
         if (m != null) Line(tidy(m.groupValues[1]), m.groupValues[2]) else Line("Jawapan", it)
     }
 
+    class Input(val name: String, val usual: String)
+
+    /** Whether a result with this name warns when it is not 0. */
+    fun leftover(name: String) = key(name).substringBefore(' ') == "baki"
+
+    /** Whether `name` is what is left over from the result called `of`. */
+    fun leftoverOf(name: String, of: String) = leftover(name) && key(name) == "baki " + key(of)
+
+    /** The first result that `name` counts towards. */
+    fun resultOf(text: String, name: String) = lines(text).indexOfFirst { l -> runCatching { inputs(l.body) }.getOrNull().orEmpty().any { key(it.name) == key(name) } }.coerceAtLeast(0)
+
     /** What the user has to fill in, in order. Throws when the formula is wrong. */
-    fun inputs(text: String): List<String> {
+    fun inputs(text: String): List<Input> {
         val all = lines(text)
         if (all.isEmpty()) throw CalcError("Formula kosong")
         val known = HashSet<String>()
-        val wanted = LinkedHashMap<String, String>()
+        val wanted = LinkedHashMap<String, Input>()
         for (l in all) {
             if (!Regex("\\p{L}[\\p{L}\\d_ ]*").matches(l.name)) throw CalcError("Nama \"${l.name}\" tak boleh dipakai")
-            Parser(l.body) { name -> if (key(name) !in known) wanted.putIfAbsent(key(name), name); null }.all()
+            Parser(l.body, { name, usual ->
+                if (key(name) !in known && (key(name) !in wanted || usual.isNotEmpty())) wanted[key(name)] = Input(wanted[key(name)]?.name ?: tidy(name), usual)
+            }) { null }.all()
             known += key(l.name)
         }
         return wanted.values.toList()
@@ -66,7 +82,7 @@ object Calc {
 
     /** `null` when a name has no value yet. */
     fun eval(text: String, names: (String) -> BigDecimal? = { throw CalcError("\"$it\" tak dikenali") }): BigDecimal? {
-        val p = Parser(text, names)
+        val p = Parser(text, { _, _ -> }, names)
         val v = p.all()
         return if (p.missing) null else v
     }
@@ -86,7 +102,7 @@ object Calc {
 
     private class Value(val n: BigDecimal, val percent: Boolean = false)
 
-    private class Parser(text: String, val names: (String) -> BigDecimal?) {
+    private class Parser(text: String, val seen: (name: String, usual: String) -> Unit, val names: (String) -> BigDecimal?) {
         private val s = text.replace('×', '*').replace('÷', '/').replace('−', '-').replace(':', '/')
         private var at = 0
         private var depth = 0
@@ -182,6 +198,15 @@ object Calc {
                     if (!take(')') && peek() != '\u0000') throw CalcError("Kurang )")
                     return if (missing) BigDecimal.ONE else f(args)
                 }
+                var usual = ""
+                if (take('[')) {
+                    val to = s.indexOf(']', at)
+                    if (to < 0) throw CalcError("Kurang ]")
+                    usual = s.substring(at, to).trim()
+                    if (usual.toBigDecimalOrNull() == null) throw CalcError("Dalam [ ] mesti nombor")
+                    at = to + 1
+                }
+                seen(name, usual)
                 return names(name) ?: BigDecimal.ONE.also { missing = true }
             }
             throw CalcError(if (c == '\u0000') "Belum lengkap" else "\"$c\" tak dijangka")

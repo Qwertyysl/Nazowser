@@ -26,7 +26,7 @@ object Db {
     val formulas = MutableStateFlow<List<Formula>>(emptyList())
 
     fun init(context: Context) {
-        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 3) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 4) {
             override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
@@ -39,7 +39,7 @@ object Db {
                         "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
                         "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
                 )
-                onUpgrade(db, 1, 3)
+                onUpgrade(db, 1, 4)
                 listOf(
                     Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
                     Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
@@ -52,6 +52,10 @@ object Db {
             override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
                 if (old < 2) db.execSQL("CREATE TABLE stats(day INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day,kind,name)) WITHOUT ROWID")
                 if (old < 3) db.execSQL("CREATE TABLE formulas(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, text TEXT NOT NULL)")
+                // The supplier bills pieces, the shop keys in packs.
+                if (old < 4) db.execSQL("INSERT INTO formulas(name,text) SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM formulas WHERE name=?1 COLLATE NOCASE)", arrayOf(
+                    "Cotra Wet", "single pack = bil single pack / 5\ntwinpack = bil twinpack / 10\nbaki single pack = baki(bil single pack, 5)\nbaki twinpack = baki(bil twinpack, 10)",
+                ))
             }
         }
         io.execute { loadDials(); loadBookmarks(); loadFormulas() }

@@ -352,7 +352,23 @@ private class Client(private val tab: Tab) : WebViewClient() {
         }
     }
 
+    /** The engine's own error page took the place of the site's. Keep the address and say what is wrong. */
+    private fun failed(view: WebView, url: String): Boolean {
+        if (!url.startsWith("chrome-error:")) return false
+        tab.url = tab.page ?: tab.url
+        tab.loading = false
+        tab.canBack = view.canGoBack()
+        tab.canForward = view.canGoForward()
+        if (tab.error == null) {
+            if (tab.status >= 400) tab.error = serverError()
+            else if (tab.retried != tab.page) tab.error = "Laman ini tak dapat dimuat."
+        }
+        return true
+    }
+    private fun serverError() = "Pelayan laman ini ada masalah (ralat ${tab.status}) dan tak hantar apa-apa."
+
     override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+        if (failed(view, url)) return
         tab.url = url
         tab.page = url
         tab.loading = true
@@ -364,6 +380,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        if (failed(view, url)) return
         tab.url = url
         tab.page = url
         tab.canBack = view.canGoBack()
@@ -378,6 +395,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
     }
 
     override fun onPageFinished(view: WebView, url: String) {
+        if (failed(view, url)) return
         tab.loading = false
         tab.canBack = view.canGoBack()
         tab.canForward = view.canGoForward()
@@ -387,7 +405,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         // Servers that fail often answer with nothing at all. Say so.
         if (url.startsWith("http")) view.evaluateJavascript("(() => { const b = document.body; return !document.scripts.length && (!b || !b.childElementCount && !b.textContent.trim()); })()") {
             if (it == "true" && tab.error == null && !tab.loading && tab.url == url) {
-                tab.error = if (tab.status >= 400) "Pelayan laman ini ada masalah (ralat ${tab.status}) dan tak hantar apa-apa." else "Pelayan hantar halaman kosong."
+                tab.error = if (tab.status >= 400) serverError() else "Pelayan hantar halaman kosong."
             }
         }
     }
@@ -462,6 +480,7 @@ private var lastCrash = Long.MIN_VALUE / 2
 private class Chrome(private val tab: Tab) : WebChromeClient() {
     override fun onProgressChanged(view: WebView, p: Int) { tab.progress = p / 100f; if (p >= 100) tab.loading = false }
     override fun onReceivedTitle(view: WebView, title: String?) {
+        if (title == "chromewebdata") return
         tab.title = title.orEmpty()
         if (tab.url.startsWith("http") && tab.title.isNotBlank()) Db.retitle(tab.url, tab.title)
     }

@@ -199,8 +199,9 @@ object Tabs {
     }
 
     private fun limit(keep: Int = liveLimit) {
-        // A page that opened a window still talks to it.
-        val openers = list.mapNotNull { t -> t.opener.takeIf { t.view != null } }
+        // A page that opened a window still talks to it, and gives a new one
+        // its contents: without that it would stay blank.
+        val openers = list.mapNotNull { t -> t.opener.takeIf { t.view != null || t == current } }
         val idle = list.filter { it.view != null && it != current && it.media?.playing != true && it !in openers }.sortedByDescending { it.lastUsed }
         idle.drop((keep - 1).coerceAtLeast(0)).forEach(::sleep)
     }

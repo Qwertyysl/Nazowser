@@ -47,7 +47,7 @@ class CalcTest {
 
     @Test fun formulas() {
         val f = "harga jual = kos / (1 - margin%)\nuntung = Harga Jual - kos"
-        assertEquals(listOf("kos", "margin"), Calc.inputs(f))
+        assertEquals(listOf("kos", "margin"), Calc.inputs(f).map { it.name })
         val r = Calc.run(f, mapOf("kos" to "8".toBigDecimal(), "margin" to "20".toBigDecimal()))
         assertEquals(listOf("harga jual" to "10", "untung" to "2"), r.map { it.first to Calc.show(it.second.getOrThrow()!!) })
         // Missing numbers give no answer rather than a wrong one.
@@ -55,6 +55,22 @@ class CalcTest {
         assertTrue(Calc.run(f, mapOf("kos" to "8".toBigDecimal(), "margin" to "100".toBigDecimal())).first().second.isFailure)
         assertThrows(CalcError::class.java) { Calc.inputs("a = ") }
         assertThrows(CalcError::class.java) { Calc.inputs("2x = 5") }
-        assertEquals(listOf("a", "b"), Calc.inputs("a / (b - b)"))
+        assertEquals(listOf("a", "b"), Calc.inputs("a / (b - b)").map { it.name })
+    }
+
+    @Test fun packs() {
+        val f = "key in = pcs vendor / pcs sebundle[50] * kiraan sebundle[10]\nbaki pcs = baki(pcs vendor, pcs sebundle / kiraan sebundle)"
+        assertEquals(listOf("pcs vendor=", "pcs sebundle=50", "kiraan sebundle=10"), Calc.inputs(f).map { "${it.name}=${it.usual}" })
+        fun of(pcs: Int, per: Int = 50, count: Int = 10) =
+            Calc.run(f, mapOf("pcs vendor" to pcs.toBigDecimal(), "pcs sebundle" to per.toBigDecimal(), "kiraan sebundle" to count.toBigDecimal())).map { Calc.show(it.second.getOrThrow()!!) }
+        assertEquals(listOf("10", "0"), of(50))
+        assertEquals(listOf("30", "0"), of(150))
+        assertEquals(listOf("30.4", "2"), of(152))
+        assertEquals(listOf("7", "0"), of(21, 3, 1))
+        assertTrue(Calc.leftover("Baki pcs") && !Calc.leftover("key in"))
+        assertTrue(Calc.leftoverOf("Baki  Kotak", "kotak") && !Calc.leftoverOf("baki kotak", "kotak besar"))
+        assertEquals("1", this.of("baki(7, 2)"))
+        val both = "a = x / 5\nb = y / 10\nc = a + y"
+        assertEquals(listOf(0, 1), listOf("x", "Y").map { Calc.resultOf(both, it) })
     }
 }

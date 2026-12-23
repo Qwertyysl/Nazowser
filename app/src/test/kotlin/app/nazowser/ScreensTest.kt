@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -149,7 +150,7 @@ class ScreensTest {
         ui.onNodeWithText("127.2").assertExists()
         shot("calc")
         Db.saveFormula(Formula(0, "Harga jual", "harga jual = sen5(kos / (1 - margin%))\nuntung = harga jual - kos"))
-        ui.waitUntil(5000) { Db.formulas.value.isNotEmpty() }
+        ui.waitUntil(5000) { Db.formulas.value.size == 2 }
         ui.onNodeWithText("Harga jual").performClick()
         ui.onNodeWithContentDescription("8").performClick()
         ui.onNodeWithContentDescription("Ruang seterusnya").performClick()
@@ -158,6 +159,26 @@ class ScreensTest {
         ui.onNodeWithText("9.65").assertExists()
         ui.onNodeWithText("1.65").assertExists()
         shot("calc-formula")
+        // Comes with the app: 5 pieces on the bill are one single pack, 10 one twinpack.
+        fun type(n: String) = n.forEach { ui.onNodeWithContentDescription("$it").performClick() }
+        ui.onNodeWithText("Cotra Wet").performClick()
+        type("500")
+        assertEquals(0, CalcState.result)
+        ui.onNodeWithText("100").assertExists()
+        ui.onNodeWithContentDescription("Ruang seterusnya").performClick()
+        type("1000")
+        assertEquals(1, CalcState.result)
+        ui.onAllNodesWithText("100").assertCountEquals(2)
+        ui.onNodeWithText("baki", substring = true).assertDoesNotExist()
+        shot("calc-cotra")
+        val key = ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot
+        ui.onNodeWithText("bil twinpack").performClick()
+        type("1003")
+        ui.onNodeWithText("100.3").assertExists()
+        ui.onNodeWithText("twinpack · baki 3").assertExists()
+        // The keys must not move while typing.
+        assertEquals(key, ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot)
+        shot("calc-baki")
         ui.onNodeWithContentDescription("Tutup kalkulator").performClick()
         ui.waitForIdle()
         ui.onNodeWithContentDescription("Kalkulator").assertExists()
