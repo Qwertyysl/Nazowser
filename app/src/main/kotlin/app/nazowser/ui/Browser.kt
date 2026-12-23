@@ -400,7 +400,7 @@ private fun Notices() {
     val popup by Prompts.popup.collectAsState()
     val closed = Tabs.closed
     LaunchedEffect(skipped) { if (skipped != null) { delay(2500); Prompts.skipped.value = null } }
-    LaunchedEffect(message) { if (message != null) { delay(3500); Prompts.message.value = null } }
+    LaunchedEffect(message) { if (message != null) { delay(3500L.coerceAtLeast(message!!.length * 70L)); Prompts.message.value = null } }
     LaunchedEffect(popup) { if (popup != null) { delay(6000); Prompts.popup.value = null } }
     LaunchedEffect(closed) { if (closed != null) { delay(5000); Tabs.closed = null } }
     AnimatedVisibility(skipped != null) {

@@ -43,6 +43,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var painted by mutableStateOf(false)
     /** Address already tried again by itself after a failure. */
     var retried: String? = null
+    /** Address of the page now loading when a form was posted to it. */
+    @Volatile var sent: String? = null
     /** HTTP status of the page now loading, when it is an error. */
     var status = 0
     var fullscreen by mutableStateOf<View?>(null)

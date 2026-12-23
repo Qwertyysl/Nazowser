@@ -175,7 +175,7 @@ class ScreensTest {
         ui.onNodeWithText("bil twinpack").performClick()
         type("1003")
         ui.onNodeWithText("100.3").assertExists()
-        ui.onNodeWithText("twinpack · baki 3").assertExists()
+        ui.onNodeWithText("baki 3 · twinpack").assertExists()
         // The keys must not move while typing.
         assertEquals(key, ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot)
         shot("calc-baki")

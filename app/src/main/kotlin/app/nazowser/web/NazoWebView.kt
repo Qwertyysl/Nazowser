@@ -101,6 +101,10 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         // What a posted form answers cannot be asked for by its address alone.
         val sender = listOfNotNull(this, opener?.view).find { it.bridge.posted(url) }
         if (sender != null) Downloads.fromForm(sender.bridge, url, disposition, mime)
+        // Asking without the form could bring another file under the right name.
+        else if (tab.sent == url) Prompts.message.value =
+            if (scriptsSupported) "Fail daripada borang ini tak dapat diambil. Buka semula laman itu dan cuba lagi."
+            else "Fail ini perlukan Android System WebView yang baru. Kemas kini di Play Store."
         else Downloads.request(url, agent, disposition, mime, length, opener ?: tab)
         if (opener != null && !url.startsWith("blob:")) Tabs.close(tab, undo = false)
     }
@@ -334,7 +338,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         // Redirects and scripts can reach a site without asking us first.
         if (it == null && (request.isForMainFrame || request.requestHeaders["Accept"]?.startsWith("text/html") == true)) {
             val url = request.url.toString()
-            if (request.isForMainFrame) tab.page = url
+            if (request.isForMainFrame) { tab.page = url; tab.sent = url.takeIf { request.method == "POST" } }
             Tabs.main.post {
                 tab.view?.prepare(url)
                 // Nothing else says that a page is on its way before it answers.

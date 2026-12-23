@@ -211,7 +211,7 @@ private fun Panel(bar: Modifier) {
                     val over = left.find { it.first == n || Calc.leftoverOf(it.first, n) }?.second?.getOrNull()
                     val color = if (over != null || r.isFailure) c.error else c.primary
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { CalcState.result = i }.padding(8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (over == null || Calc.leftover(n)) n else "$n · baki ${Calc.show(over)}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = color)
+                        Text(if (over == null || Calc.leftover(n)) n else "baki ${Calc.show(over)} · $n", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = color)
                         val main = i == CalcState.result && r.isSuccess
                         Text(r.fold({ it?.let(Calc::show) ?: "–" }, { it.message.orEmpty() }), style = if (main) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color)
                     }
