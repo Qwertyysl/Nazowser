@@ -10,6 +10,8 @@ import java.util.concurrent.Executors
 
 data class Page(val url: String, val title: String, val time: Long = 0)
 data class Dial(val id: Long, val title: String, val url: String, val color: Int)
+/** A calculation the user saved; `text` as in [Calc]. */
+data class Formula(val id: Long, val name: String, val text: String)
 data class SavedTab(val id: Long, val url: String, val title: String)
 
 /** History, bookmarks, speed dial, open tabs and counts. */
@@ -21,9 +23,10 @@ object Db {
 
     val dials = MutableStateFlow<List<Dial>>(emptyList())
     val bookmarks = MutableStateFlow<List<Page>>(emptyList())
+    val formulas = MutableStateFlow<List<Formula>>(emptyList())
 
     fun init(context: Context) {
-        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 2) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 3) {
             override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
@@ -36,7 +39,7 @@ object Db {
                         "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
                         "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
                 )
-                onUpgrade(db, 1, 2)
+                onUpgrade(db, 1, 3)
                 listOf(
                     Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
                     Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
@@ -46,10 +49,12 @@ object Db {
                     db.execSQL("INSERT INTO dials(pos,title,url,color) VALUES(?,?,?,?)", arrayOf<Any>(i, t, u, c.toInt()))
                 }
             }
-            override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) =
-                db.execSQL("CREATE TABLE stats(day INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day,kind,name)) WITHOUT ROWID")
+            override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+                if (old < 2) db.execSQL("CREATE TABLE stats(day INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day,kind,name)) WITHOUT ROWID")
+                if (old < 3) db.execSQL("CREATE TABLE formulas(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, text TEXT NOT NULL)")
+            }
         }
-        io.execute { loadDials(); loadBookmarks() }
+        io.execute { loadDials(); loadBookmarks(); loadFormulas() }
     }
 
     fun <T> query(sql: String, vararg args: String, row: (Cursor) -> T): List<T> =
@@ -107,6 +112,17 @@ object Db {
             transaction { list.forEachIndexed { i, d -> db.execSQL("UPDATE dials SET pos=? WHERE id=?", arrayOf<Any>(i, d.id)) } }
         }
     }
+
+    // Formulas
+
+    private fun loadFormulas() { formulas.value = query("SELECT id,name,text FROM formulas ORDER BY name COLLATE NOCASE") { Formula(it.getLong(0), it.getString(1), it.getString(2)) } }
+    /** Adds a formula when `id` is 0, else changes it. */
+    fun saveFormula(f: Formula) = io.execute {
+        val v = ContentValues().apply { put("name", f.name); put("text", f.text) }
+        if (f.id == 0L) db.insert("formulas", null, v) else db.update("formulas", v, "id=?", arrayOf("${f.id}"))
+        loadFormulas()
+    }
+    fun removeFormula(id: Long) = io.execute { db.delete("formulas", "id=?", arrayOf("$id")); loadFormulas() }
 
     // Tabs
 

@@ -17,7 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object Prompts {
     class Link(val url: String?, val image: String?, val title: String, val tab: Tab)
     data class Skipped(val category: String, val seconds: Int, val at: Long)
-    class Ask(val text: String, val android: List<String>, val answer: (Boolean) -> Unit)
+    class Ask(val text: String, val android: List<String>, val title: String = "Kebenaran", val yes: String = "Benarkan", val no: String = "Tolak", val answer: (Boolean) -> Unit)
+    class Login(val host: String, val answer: (Pair<String, String>?) -> Unit)
     class Files(val intent: Intent, val done: (Array<Uri>?) -> Unit)
 
     val link = MutableStateFlow<Link?>(null)
@@ -26,6 +27,9 @@ object Prompts {
     val files = MutableStateFlow<Files?>(null)
     val download = MutableStateFlow<Offer?>(null)
     val message = MutableStateFlow<String?>(null)
+    val login = MutableStateFlow<Login?>(null)
+    /** Site that tried to open a window by itself. */
+    val popup = MutableStateFlow<String?>(null)
 
     fun files(done: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
         val intent = params.createIntent()
@@ -57,6 +61,11 @@ object Prompts {
         replace(Ask("${hostOf(origin)} mahu tahu lokasi kau.", listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
             callback.invoke(origin, it, false)
         })
+
+    fun resubmit(answer: (Boolean) -> Unit) =
+        replace(Ask("Laman ini hasil daripada borang yang kau hantar. Untuk muat semula, borang itu perlu dihantar sekali lagi.", emptyList(), "Hantar semula borang?", "Hantar", "Batal", answer))
+
+    fun login(host: String, answer: (Pair<String, String>?) -> Unit) { login.value?.answer?.invoke(null); login.value = Login(host, answer) }
 
     private fun replace(a: Ask) { ask.value?.answer?.invoke(false); ask.value = a }
 

@@ -18,7 +18,7 @@ class App : Application(), ComponentCallbacks2 {
         Db.init(this)
         Blocker.init(this)
         Downloads.init(this)
-        Net.init(this, Downloads::onNetwork)
+        Net.init(this) { Downloads.onNetwork(); Tabs.main.post { Tabs.reconnected() } }
         Tabs.init(this)
     }
 

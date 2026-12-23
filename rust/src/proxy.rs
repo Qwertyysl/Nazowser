@@ -147,7 +147,7 @@ async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     let mut last = io::Error::new(io::ErrorKind::NotFound, "no address");
     while let Some(r) = tries.join_next().await {
         match r {
-            Ok(Ok(s)) => { let _ = s.set_nodelay(true); return Ok(s) }
+            Ok(Ok(s)) => { tune(&s); return Ok(s) }
             Ok(Err(e)) => last = e,
             Err(e) => last = io::Error::other(e),
         }
@@ -155,9 +155,32 @@ async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
     Err(last)
 }
 
+/// Chromium keeps idle connections for minutes and probes them, but through us
+/// it only probes the loopback side. Mobile networks silently forget idle
+/// connections, and a page sent into a forgotten one would stay blank. Probe
+/// here, and give up on data nobody acknowledges.
+fn tune(s: &TcpStream) {
+    let _ = s.set_nodelay(true);
+    let s = socket2::SockRef::from(s);
+    let probe = socket2::TcpKeepalive::new().with_time(Duration::from_secs(45)).with_interval(Duration::from_secs(10)).with_retries(3);
+    let _ = s.set_tcp_keepalive(&probe);
+    let _ = s.set_tcp_user_timeout(Some(Duration::from_secs(30)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn upstream_connections_are_probed() {
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let s = TcpStream::connect(server.local_addr().unwrap()).await.unwrap();
+        tune(&s);
+        let r = socket2::SockRef::from(&s);
+        assert!(r.keepalive().unwrap());
+        assert_eq!(r.tcp_keepalive_time().unwrap(), Duration::from_secs(45));
+        assert_eq!(r.tcp_user_timeout().unwrap(), Some(Duration::from_secs(30)));
+    }
 
     #[test]
     fn authorities() {

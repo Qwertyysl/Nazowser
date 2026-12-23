@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.util.Patterns
+import android.view.KeyEvent
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,6 +31,7 @@ import app.nazowser.ui.Browser
 import app.nazowser.ui.NazoTheme
 import app.nazowser.ui.Screen
 import app.nazowser.ui.toUrl
+import app.nazowser.ui.typing
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tabs
 
@@ -67,6 +69,17 @@ class MainActivity : ComponentActivity() {
     }
     private fun show(url: String) { Tabs.open(url); screen = Screen.PAGE }
 
+    /**
+     * Scanners type like a keyboard. After a tap on our own buttons the page may
+     * not have the focus, and the start of a code would be lost.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val tab = Tabs.current
+        if (event.action == KeyEvent.ACTION_DOWN && (event.isPrintingKey || event.keyCode == KeyEvent.KEYCODE_ENTER) && screen == Screen.PAGE && !tab.home && !typing)
+            tab.view?.run { if (!hasFocus()) requestFocus() }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onStart() { super.onStart(); Tabs.shown() }
     override fun onStop() { super.onStop(); if (!isChangingConfigurations) Tabs.hidden() }
     override fun onDestroy() { super.onDestroy(); Tabs.detach(this) }
@@ -87,7 +100,7 @@ class MainActivity : ComponentActivity() {
             a?.answer?.invoke(r.values.any { it })
         }
         ask?.let { a ->
-            AskDialog(a.text) { yes ->
+            AskDialog(a.text, a.title, a.yes, a.no) { yes ->
                 if (yes && a.android.any { !Prompts.granted(it) }) permit.launch(a.android.toTypedArray())
                 else { Prompts.ask.value = null; a.answer(yes) }
             }

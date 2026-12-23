@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,9 +57,11 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +94,7 @@ import app.nazowser.core.Prefs
 import app.nazowser.core.Settings
 import app.nazowser.core.TabStrip
 import app.nazowser.download.Downloads
+import app.nazowser.web.Printer
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
@@ -129,6 +135,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         when {
             editing -> editing = false
             finding -> { finding = false; tab.view?.clearMatches() }
+            CalcState.open && tab.fullscreen == null -> CalcState.open = false
             !tab.back() -> leave.moveTaskToBack(true)
         }
     }
@@ -146,6 +153,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
                 if (tab.home) Home(p, onSearch = { editing = true }, onStats = { go(Screen.STATS) }, onOpen = tab::load)
                 val error = tab.error
                 if (error != null && !tab.home) Trouble(tab, error, p)
+                else if (!tab.painted && !tab.home) Waiting(tab)
                 if (tab.loading && !tab.home) LinearProgressIndicator({ tab.progress.coerceAtLeast(.08f) }, Modifier.fillMaxWidth().align(if (p.barAtBottom) Alignment.BottomCenter else Alignment.TopCenter))
                 Column(Modifier.align(Alignment.BottomCenter)) { Notices() }
             }
@@ -157,9 +165,16 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             AndroidView({ c -> FrameLayout(c).apply { setBackgroundColor(android.graphics.Color.BLACK); (v.parent as? ViewGroup)?.removeView(v); addView(v) } }, Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
         }
     }
+    if (tab.fullscreen == null && !editing) CalcOverlay(p.calculator)
     if (menu) Menu(tab, onFind = { finding = true }, go = go) { menu = false }
     if (shield) ShieldSheet(tab, p, { go(Screen.STATS) }) { shield = false }
 }
+
+/** One of our own text fields has the keyboard, not the page. */
+var typing = false; private set
+
+@Composable
+private fun Typing() = DisposableEffect(Unit) { typing = true; onDispose { typing = false } }
 
 /** Hosts whichever tab's page is current; the views outlive this. */
 @Composable
@@ -215,6 +230,7 @@ private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
     var text by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
     var found by remember { mutableStateOf<List<Page>>(emptyList()) }
     val focus = remember { FocusRequester() }
+    Typing()
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(text.text) {
         delay(60)
@@ -251,6 +267,7 @@ private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
 private fun FindBar(tab: Tab, onClose: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("") }
+    Typing()
     val focus = remember { FocusRequester() }
     LaunchedEffect(tab) { tab.view?.setFindListener { at, count, _ -> result = if (count == 0) "0" else "${at + 1}/$count" }; focus.requestFocus() }
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -264,6 +281,34 @@ private fun FindBar(tab: Tab, onClose: () -> Unit) {
     }
 }
 
+/** In place of an empty screen while a page has nothing to show yet. */
+@Composable
+private fun Waiting(tab: Tab) = Surface(Modifier.fillMaxSize()) {
+    // Fast pages should not flash this.
+    var stage by remember(tab, tab.loading) { mutableIntStateOf(0) }
+    LaunchedEffect(tab, tab.loading) { delay(700); stage = 1; delay(12_000); stage = 2 }
+    if (stage > 0) Column(Modifier.padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        if (tab.loading) CircularProgressIndicator(Modifier.padding(bottom = 20.dp))
+        Text(hostOf(tab.url), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            if (!tab.loading) "Laman belum dimuat" else if (stage == 1) "Menunggu laman menjawab…" else "Laman ini lambat menjawab. Semak talian kau, atau cuba lagi.",
+            Modifier.padding(top = 6.dp, bottom = 16.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!tab.loading || stage == 2) Button({ tab.load(tab.url) }) { Text(if (tab.loading) "Cuba lagi" else "Muat laman") }
+    }
+}
+
+/** What Chromium's error names mean to a person. */
+private fun explain(error: String) = when {
+    !error.startsWith("net::") -> error
+    "DISCONNECTED" in error -> "Telefon tiada sambungan internet. Laman akan dimuat sendiri bila talian kembali."
+    "CACHE_MISS" in error -> "Laman ini hasil daripada borang. Tekan butang untuk hantar borang itu semula."
+    "NAME_NOT" in error -> "Alamat ini tak dijumpai. Semak ejaannya."
+    "TIMED_OUT" in error -> "Laman ini terlalu lambat menjawab."
+    Regex("TUNNEL|PROXY|CONNECTION|NETWORK|EMPTY").containsMatchIn(error) -> "Sambungan ke laman ini gagal."
+    else -> error
+}
+
 @Composable
 private fun Trouble(tab: Tab, error: String, p: Prefs) = Surface(Modifier.fillMaxSize()) {
     Column(Modifier.padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -271,7 +316,7 @@ private fun Trouble(tab: Tab, error: String, p: Prefs) = Surface(Modifier.fillMa
         Text("Laman tak dapat dibuka", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineSmall)
         val dns = Net.find(p)
         Text(
-            hostOf(tab.url) + "\n" + error + if (dns != null) "\n\nDNS sekarang: ${dns.name}. Kalau semua laman gagal, cuba tukar DNS di Tetapan." else "",
+            hostOf(tab.url) + "\n" + explain(error) + if (dns != null && tab.offline) "\n\nDNS sekarang: ${dns.name}. Kalau semua laman gagal, cuba tukar DNS di Tetapan." else "",
             Modifier.padding(top = 8.dp, bottom = 20.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Button(tab::reload) { Text("Cuba lagi") }
@@ -312,6 +357,8 @@ private fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: ()
         item(Icons.History, "Sejarah") { go(Screen.HISTORY) }
         item(Icons.Chart, "Statistik") { go(Screen.STATS) }
         item(Icons.Search, "Cari dalam laman", web, run = onFind)
+        item(Icons.Print, "Cetak / simpan PDF", web) { tab.view?.let { Printer.print(it, tab.title.ifBlank { hostOf(tab.url) }) } }
+        item(Icons.Calculator, "Kalkulator") { CalcState.open = true }
         item(Icons.Desktop, "Laman desktop", web, trailing = if (tab.desktop) "Hidup" else null, run = tab::toggleDesktop)
         item(Icons.Settings, "Tetapan") { go(Screen.SETTINGS) }
         Box(Modifier.height(12.dp))
@@ -350,13 +397,20 @@ private fun ShieldSheet(tab: Tab, p: Prefs, onStats: () -> Unit, onClose: () -> 
 private fun Notices() {
     val skipped by Prompts.skipped.collectAsState()
     val message by Prompts.message.collectAsState()
+    val popup by Prompts.popup.collectAsState()
     val closed = Tabs.closed
     LaunchedEffect(skipped) { if (skipped != null) { delay(2500); Prompts.skipped.value = null } }
     LaunchedEffect(message) { if (message != null) { delay(3500); Prompts.message.value = null } }
+    LaunchedEffect(popup) { if (popup != null) { delay(6000); Prompts.popup.value = null } }
     LaunchedEffect(closed) { if (closed != null) { delay(5000); Tabs.closed = null } }
     AnimatedVisibility(skipped != null) {
         val s = remember { skipped }
         if (s != null) Snackbar(Modifier.padding(12.dp)) { Text("Dilangkau: ${skipNames.toMap()[s.category] ?: s.category} (${duration(s.seconds.toLong())})") }
+    }
+    popup?.let { host ->
+        Snackbar(Modifier.padding(12.dp), action = {
+            TextButton({ Settings.update { copy(popups = popups + host) }; Prompts.popup.value = null; Prompts.message.value = "Dibenarkan. Tekan butang di laman itu sekali lagi." }) { Text("Benarkan", color = MaterialTheme.colorScheme.inversePrimary) }
+        }) { Text("Tetingkap baharu disekat") }
     }
     message?.let { Snackbar(Modifier.padding(12.dp)) { Text(it) } }
     if (closed != null) Snackbar(Modifier.padding(12.dp), action = { TextButton(Tabs::undoClose) { Text("Batal", color = MaterialTheme.colorScheme.inversePrimary) } }) { Text("Tab ditutup", maxLines = 1) }
@@ -367,6 +421,8 @@ private fun Questions() {
     val context = LocalContext.current
     val offer by Prompts.download.collectAsState()
     val link by Prompts.link.collectAsState()
+    val login by Prompts.login.collectAsState()
+    login?.let { l -> LoginDialog(l.host) { Prompts.login.value = null; l.answer(it) } }
     offer?.let { OfferDialog(it) { Prompts.download.value = null } }
     link?.let { l ->
         val close = { Prompts.link.value = null }
@@ -387,6 +443,23 @@ private fun Questions() {
             Box(Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun LoginDialog(host: String, answer: (Pair<String, String>?) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var word by remember { mutableStateOf("") }
+    AlertDialog(
+        { answer(null) }, title = { Text("Log masuk") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("$host minta nama dan kata laluan.")
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nama pengguna") }, singleLine = true, keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false))
+                OutlinedTextField(word, { word = it }, Modifier.fillMaxWidth(), label = { Text("Kata laluan") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            }
+        },
+        confirmButton = { Button({ answer(name to word) }) { Text("Masuk") } }, dismissButton = { TextButton({ answer(null) }) { Text("Batal") } },
+    )
 }
 
 /** A site's request, answered with yes or no. */

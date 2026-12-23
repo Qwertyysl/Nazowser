@@ -16,6 +16,7 @@ import app.nazowser.core.Db
 import app.nazowser.core.Native
 import app.nazowser.core.Net
 import app.nazowser.core.Settings
+import app.nazowser.web.Bridge
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tab
 import kotlinx.coroutines.CoroutineScope
@@ -322,14 +323,25 @@ object Downloads {
     private val blobs = HashMap<String, Blob>()
 
     private fun startBlob(url: String, mime: String, tab: Tab?) {
-        val token = UUID.randomUUID().toString()
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
-        val name = "nazowser-${System.currentTimeMillis()}.$ext"
+        fromPage("nazowser-${System.currentTimeMillis()}.$ext", mime) { token ->
+            tab?.view?.bridge?.sendTop(JSONObject().put("t", "blob").put("url", url).put("token", token).toString())
+        }
+    }
+
+    /** A file a server made from a form: the page sends the form again and hands over the answer. */
+    fun fromForm(bridge: Bridge, url: String, disposition: String?, mime: String?) {
+        val type = mime?.substringBefore(';')?.trim().orEmpty()
+        val name = fileName(url, disposition, type)
+        Prompts.message.value = "Muat turun: $name"
+        fromPage(name, type) { token -> bridge.resend(JSONObject().put("t", "resend").put("token", token).toString()) }
+    }
+
+    private fun fromPage(name: String, mime: String, ask: (token: String) -> Unit) {
+        val token = UUID.randomUUID().toString()
         scope.launch {
             blobs[token] = Blob(create(name, mime), name, mime)
-            launch(kotlinx.coroutines.Dispatchers.Main) {
-                tab?.view?.bridge?.sendTop(JSONObject().put("t", "blob").put("url", url).put("token", token).toString())
-            }
+            launch(kotlinx.coroutines.Dispatchers.Main) { ask(token) }
         }
     }
 

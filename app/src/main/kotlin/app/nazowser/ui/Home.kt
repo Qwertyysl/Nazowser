@@ -76,6 +76,7 @@ import app.nazowser.core.Db
 import app.nazowser.core.Dial
 import app.nazowser.core.Native
 import app.nazowser.core.Prefs
+import app.nazowser.core.Settings
 import app.nazowser.web.Blocker
 import app.nazowser.web.hostOf
 import kotlinx.coroutines.Dispatchers
@@ -96,6 +97,8 @@ fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -
     var dialog by remember { mutableStateOf<Dial?>(null) }
     val state = rememberLazyGridState()
     val haptics = LocalHapticFeedback.current
+    val makeDefault = offerDefaultBrowser()
+    var declined by remember { mutableStateOf(Settings.mark("declinedDefault") != 0L) }
 
     // The order while dragging; saved when the finger lifts.
     var order by remember { mutableStateOf(dials) }
@@ -169,6 +172,15 @@ fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -
                     }
                     if (editing) FilledTonalButton({ editing = false }) { Text("Siap") }
                     else TextButton({ editing = true }) { Text("Ubah") }
+                }
+            }
+        }
+        if (makeDefault != null && !declined) item("default", span = { GridItemSpan(maxLineSpan) }) {
+            Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.secondaryContainer) {
+                Row(Modifier.padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Buka pautan dari semua app di sini", Modifier.weight(1f).padding(vertical = 14.dp), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(makeDefault) { Text("Tetapkan") }
+                    Action(Icons.Close, "Tak perlu") { declined = true; Settings.mark("declinedDefault", 1) }
                 }
             }
         }

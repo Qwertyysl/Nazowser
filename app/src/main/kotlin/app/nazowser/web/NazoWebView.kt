@@ -6,20 +6,24 @@ import android.content.MutableContextWrapper
 import android.graphics.Color
 import android.media.MediaCodecList
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Message
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
+import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -58,14 +62,14 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         if (BuildConfig.DEBUG) android.util.Log.i("Nazowser", "WebView ${WebViewCompat.getCurrentWebViewPackage(App.it)?.versionName}: " + listOf(
             WebViewFeature.DOCUMENT_START_SCRIPT, WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.PROXY_OVERRIDE, WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD, WebViewFeature.MULTI_PROFILE,
         ).joinToString { "$it=${has(it)}" })
-        setBackgroundColor(Color.TRANSPARENT)
         isNestedScrollingEnabled = true
         overScrollMode = View.OVER_SCROLL_NEVER
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = false
+            // Decided in onCreateWindow, where the user can be told.
+            javaScriptCanOpenWindowsAutomatically = true
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = true
@@ -85,11 +89,20 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         applySettings()
         webViewClient = Client(tab)
         webChromeClient = Chrome(tab)
-        setDownloadListener { url, agent, disposition, mime, length ->
-            Downloads.request(url, agent, disposition, mime, length, tab)
-        }
+        setDownloadListener(::download)
         setOnLongClickListener { longPress() }
         bridge.install()
+    }
+
+    private fun download(url: String, agent: String?, disposition: String?, mime: String?, length: Long) {
+        tab.loading = false
+        // A window opened just for the file has nothing to show.
+        val opener = tab.opener?.takeIf { tab.url.isEmpty() && it in Tabs.list }
+        // What a posted form answers cannot be asked for by its address alone.
+        val sender = listOfNotNull(this, opener?.view).find { it.bridge.posted(url) }
+        if (sender != null) Downloads.fromForm(sender.bridge, url, disposition, mime)
+        else Downloads.request(url, agent, disposition, mime, length, opener ?: tab)
+        if (opener != null && !url.startsWith("blob:")) Tabs.close(tab, undo = false)
     }
 
     private fun longPress(): Boolean {
@@ -139,6 +152,9 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
 
     private fun applySettings() {
         val p = Settings.now
+        // Pages that name no colour expect white; on a dark theme their black
+        // text would vanish. Darkened pages bring light text instead.
+        setBackgroundColor(if (p.darkPages && has(WebViewFeature.ALGORITHMIC_DARKENING)) Color.TRANSPARENT else Color.WHITE)
         if (has(WebViewFeature.ALGORITHMIC_DARKENING)) WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, p.darkPages)
         // Going back is instant when the page is still there. Costs memory,
         // so only one page and not for long.
@@ -163,18 +179,33 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
 
     fun installScripts(url: String) {
         if (!scriptsSupported) return
-        val p = Settings.now
-        val config = JSONObject()
-            .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
-            .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
-            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking)
-        fun script(name: String) = App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
         fixed += WebViewCompat.addDocumentStartJavaScript(this, script("page"), setOf("*"))
         fixed += bridge.addScript(script("content"))
+        fixed += bridge.addScript(script("keyboard"))
         // Players embedded in other sites.
         for (origin in listOf("https://www.youtube.com", "https://www.youtube-nocookie.com")) register(origin)
         if (url.isNotEmpty()) prepare(url)
     }
+
+    private fun script(name: String): String {
+        val p = Settings.now
+        val config = JSONObject()
+            .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
+            .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
+            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("late", !scriptsSupported)
+        return App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
+    }
+
+    /** Old WebViews cannot add scripts beforehand, but the number pad can wait. */
+    fun lateScripts() { if (!scriptsSupported) evaluateJavascript(script("keyboard"), null) }
+
+    /** Puts `text` into the field the page has selected. */
+    fun insert(text: String, done: (Boolean) -> Unit) = evaluateJavascript(
+        """(() => { let d = document, e = d.activeElement;
+            try { while (e?.contentDocument) { d = e.contentDocument; e = d.activeElement; } } catch {}
+            if (!e || !/^(INPUT|TEXTAREA)$/.test(e.tagName) || e.readOnly || e.disabled) return false;
+            e.select(); return d.execCommand('insertText', false, ${JSONObject.quote(text)}); })()""",
+    ) { done(it == "true") }
 
     /** Settings changed: replace the scripts and load the page again. */
     fun refresh() {
@@ -202,8 +233,15 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         while (scriptlets.size > 24) scriptlets.entries.first().let { it.value?.remove(); scriptlets.remove(it.key) }
     }
 
+    /** Being printed: the system still reads the page after its tab closes. */
+    var printing = false
+        set(on) { field = on; if (!on && gone) dispose() }
+    private var gone = false
+
     fun dispose() {
         (parent as? ViewGroup)?.removeView(this)
+        gone = true
+        if (printing) return
         stopLoading()
         webChromeClient = null
         base(App.it)
@@ -225,6 +263,8 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
     /** The frame that plays, or else the top one. */
     private var media: JavaScriptReplyProxy? = null
     private var top: JavaScriptReplyProxy? = null
+    /** Where the form sent last went, and the frame that still has it. */
+    private var form: Pair<String, JavaScriptReplyProxy>? = null
     private val isolated = has(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)
     private val world by lazy { WebViewCompat.getExecutionWorld(view, "nazowser") }
 
@@ -239,6 +279,9 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
         else WebViewCompat.addDocumentStartJavaScript(view, code, setOf("*"))
 
     fun send(message: String) { (media ?: top)?.let { runCatching { it.postMessage(message) } } }
+    fun posted(url: String) = form?.first == url
+    fun resend(message: String) { form?.let { runCatching { it.second.postMessage(message) } }; form = null }
+    fun forget() { form = null }
     fun sendTop(message: String) { top?.let { runCatching { it.postMessage(message) } } }
 
     override fun onPostMessage(web: WebView, message: androidx.webkit.WebMessageCompat, origin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
@@ -276,6 +319,12 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
             }
             "media-gone" -> if (media != null) { media = null; Tabs.onMedia(tab, null) }
             "blob" -> Downloads.blobPart(m)
+            "form" -> form = m.optString("action").take(8192) to reply
+            "print" -> {
+                val html = m.optString("html")
+                if (html.isEmpty()) Printer.print(view, tab.title.ifBlank { hostOf(tab.url) })
+                else Printer.print(html, m.optString("url").take(2048), tab.title.ifBlank { hostOf(tab.url) })
+            }
         }
     }
 }
@@ -286,7 +335,11 @@ private class Client(private val tab: Tab) : WebViewClient() {
         if (it == null && (request.isForMainFrame || request.requestHeaders["Accept"]?.startsWith("text/html") == true)) {
             val url = request.url.toString()
             if (request.isForMainFrame) tab.page = url
-            Tabs.main.post { tab.view?.prepare(url) }
+            Tabs.main.post {
+                tab.view?.prepare(url)
+                // Nothing else says that a page is on its way before it answers.
+                if (request.isForMainFrame && tab.view == view) { tab.loading = true; tab.status = 0 }
+            }
         }
     }
 
@@ -304,7 +357,9 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.page = url
         tab.loading = true
         tab.error = null
+        tab.offline = false
         tab.media = null
+        tab.view?.bridge?.forget()
         tab.resetCount()
     }
 
@@ -316,18 +371,66 @@ private class Client(private val tab: Tab) : WebViewClient() {
         if (!isReload && url.startsWith("http")) Db.visit(url, view.title.orEmpty().ifBlank { url })
     }
 
-    override fun onPageCommitVisible(view: WebView, url: String) { tab.popupOf = null }
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        tab.popupOf = null
+        tab.painted = true
+        if (tab.error == null) tab.retried = null
+    }
 
     override fun onPageFinished(view: WebView, url: String) {
         tab.loading = false
         tab.canBack = view.canGoBack()
         tab.canForward = view.canGoForward()
+        if (view.copyBackForwardList().size > 0) tab.painted = true
         Tabs.save()
+        tab.view?.lateScripts()
+        // Servers that fail often answer with nothing at all. Say so.
+        if (url.startsWith("http")) view.evaluateJavascript("(() => { const b = document.body; return !document.scripts.length && (!b || !b.childElementCount && !b.textContent.trim()); })()") {
+            if (it == "true" && tab.error == null && !tab.loading && tab.url == url) {
+                tab.error = if (tab.status >= 400) "Pelayan laman ini ada masalah (ralat ${tab.status}) dan tak hantar apa-apa." else "Pelayan hantar halaman kosong."
+            }
+        }
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-        if (request.isForMainFrame) { tab.error = error.description.toString(); tab.loading = false }
+        if (!request.isForMainFrame) return
+        val url = request.url.toString()
+        val text = error.description.toString()
+        tab.offline = Regex("TUNNEL|PROXY|CONNECTION|TIMED_OUT|NETWORK|DISCONNECTED|NAME_NOT|EMPTY_RESPONSE").containsMatchIn(text)
+        // Weak signal drops connections; once more usually does it.
+        if (tab.offline && request.method == "GET" && tab.retried != url && "DISCONNECTED" !in text) {
+            tab.retried = url
+            tab.painted = false
+            Tabs.main.postDelayed({ if (tab.view == view && tab.page == url) view.loadUrl(url) }, 700)
+            return
+        }
+        tab.error = text
+        tab.loading = false
     }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+        if (request.isForMainFrame) tab.status = response.statusCode
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        handler.cancel()
+        if (hostOf(error.url) != hostOf(tab.page)) return
+        tab.error = when (error.primaryError) {
+            SslError.SSL_EXPIRED -> "Sijil keselamatan laman ini dah tamat tempoh."
+            SslError.SSL_NOTYETVALID, SslError.SSL_DATE_INVALID -> "Sijil keselamatan laman ini tak sah pada tarikh ini. Semak jam telefon."
+            SslError.SSL_IDMISMATCH -> "Sijil keselamatan ini milik laman lain."
+            else -> "Sijil keselamatan laman ini tak dipercayai."
+        }
+        tab.loading = false
+    }
+
+    override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) = Prompts.resubmit { yes ->
+        (if (yes) resend else dontResend).sendToTarget()
+        if (!yes) tab.loading = false
+    }
+
+    override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) =
+        Prompts.login(host) { if (it != null) handler.proceed(it.first, it.second) else handler.cancel() }
 
     /**
      * The page's process crashed or was killed for memory; keep the browser.
@@ -341,12 +444,14 @@ private class Client(private val tab: Tab) : WebViewClient() {
             t.view = null; t.media = null; t.loading = false; t.canBack = false; t.canForward = false
         }
         PlaybackService.sync()
-        val now = SystemClock.elapsedRealtime()
-        val again = now - lastCrash < 120_000
-        lastCrash = now
         val t = Tabs.current
+        if (t.url.isEmpty()) t.home = true
+        // Out of sight it is just Android making room; it loads on return.
         if (t.home || !Tabs.visible) return true
-        if (again) t.error = "Laman ini terhenti beberapa kali." else Tabs.wake(t)
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCrash < 120_000) t.error = "Laman ini terhenti beberapa kali."
+        lastCrash = now
+        Tabs.sync()
         return true
     }
 }
@@ -362,13 +467,19 @@ private class Chrome(private val tab: Tab) : WebChromeClient() {
     }
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, result: Message): Boolean {
-        if (!isUserGesture) { Blocker.count(tab, "popup", ""); return false }
-        val child = Tabs.popup(tab.url)
+        val host = hostOf(tab.url)
+        if (!isUserGesture && host !in Settings.now.popups) {
+            Blocker.count(tab, "popup", "")
+            if (tab == Tabs.current) Prompts.popup.value = host
+            return false
+        }
+        val child = Tabs.popup(tab)
         (result.obj as WebView.WebViewTransport).webView = child.view
         result.sendToTarget()
         return true
     }
-    override fun onCloseWindow(window: WebView) { Tabs.close(tab, undo = false) }
+    // Pages print and close in one go; the wish to print must get here first.
+    override fun onCloseWindow(window: WebView) { Tabs.main.postDelayed({ Tabs.close(tab, undo = false) }, 300) }
 
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {
         if (tab.fullscreen != null) return callback.onCustomViewHidden()

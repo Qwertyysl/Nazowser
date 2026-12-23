@@ -75,14 +75,12 @@ import java.io.File
 fun SettingsScreen(p: Prefs, onBack: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     var clearing by remember { mutableStateOf(false) }
-    val roles = remember { context.getSystemService(RoleManager::class.java) }
-    var isDefault by remember { mutableStateOf(roles.isRoleHeld(RoleManager.ROLE_BROWSER)) }
-    val askRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { isDefault = roles.isRoleHeld(RoleManager.ROLE_BROWSER) }
+    val makeDefault = offerDefaultBrowser()
 
     Scaffold(topBar = { Bar("Tetapan", onBack) }) { inner ->
         LazyColumn(Modifier.padding(inner).fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            if (!isDefault && roles.isRoleAvailable(RoleManager.ROLE_BROWSER)) item {
-                Button({ askRole.launch(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER)) }, Modifier.fillMaxWidth()) { Text("Jadikan browser utama") }
+            if (makeDefault != null) item {
+                Button(makeDefault, Modifier.fillMaxWidth()) { Text("Buka semua pautan di Nazowser") }
             }
             if (!scriptsSupported) item {
                 Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.errorContainer) {
@@ -147,6 +145,14 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, go: (Screen) -> Unit) {
             item {
                 Section("Umum", Icons.Settings) {
                     Choice("Enjin carian", Search.entries, p.search, { it.label }) { Settings.update { copy(search = it) } }
+                    Toggle("Papan nombor automatik", "Ruang kuantiti dan harga terus keluar papan nombor. Butang 123/ABC di tepi untuk tukar", p.smartKeyboard) { Settings.update { copy(smartKeyboard = it) } }
+                    Toggle("Kalkulator di tepi skrin", "Slaid ke kiri untuk buka", p.calculator) { Settings.update { copy(calculator = it) } }
+                    p.popups.sorted().forEach { host ->
+                        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Boleh buka tetingkap: $host", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Action(Icons.Close, "Sekat tetingkap $host") { Settings.update { copy(popups = popups - host) } }
+                        }
+                    }
                     Toggle("Buka semula tab lama", null, p.restoreTabs) { Settings.update { copy(restoreTabs = it) } }
                     Link("Padam data pelayaran", "Sejarah, kuki, cache") { clearing = true }
                 }

@@ -134,6 +134,97 @@ const checks = {
         await p.waitForFunction(() => sent.at(-1).t === 'media' && !sent.at(-1).playing, null, { timeout: 5000 });
     },
 };
+
+// A business system as many still are: text fields checked by handlers.
+const work = `<!doctype html><meta charset=utf-8><title>Kerja</title><script>
+  function mi(o) { o.value = parseInt(o.value) || 0; } function mf(o) { o.value = Math.round(o.value * 100) / 100; }
+</script><form id=f method=post action="/eksport.php"><table>
+<input name="qty[1][20]" onchange="mi(this)"><input name="qty[1][21]" onchange="mi(this)"><input name=kos onchange="mf(this,2)">
+<input name=unit_price><input name=price_type><input name=grn_barcode autocapitalize=on><input name=remark><input name=u placeholder=Username>
+<input name=own inputmode=tel><input type=hidden name=a value=1><button name=cara value=csv>Eksport</button></form><iframe srcdoc="<p>resit</p>"></iframe>`;
+const desk = async (keyboard = true) => {
+    const p = await (await browser.newContext({ hasTouch: true, viewport: { width: 400, height: 700 } })).newPage();
+    const posts = [];
+    p.on('pageerror', e => { throw e; });
+    await p.route('**/*', r => {
+        const q = r.request();
+        if (q.method() !== 'POST') return r.fulfill({ contentType: 'text/html', body: work });
+        posts.push(q.postData());
+        // The first is the form itself, which the app takes over as a download.
+        return posts.length === 1 ? r.fulfill({ status: 204 }) : r.fulfill({ contentType: 'text/csv', body: 'a,b\n1,2' });
+    });
+    await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => sent.push(JSON.parse(m)) }; globalThis.nazo = port;`);
+    for (const n of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: js(n).replace('/*CONFIG*/{}', JSON.stringify({ keyboard })) });
+    await p.goto('https://kerja.example/');
+    return { p, posts };
+};
+const pad = (p, name) => p.evaluate(n => { const e = document.querySelector(`[name="${n}"]`); e.blur(); e.focus(); return e.getAttribute('inputmode'); }, name);
+// The button is in a closed shadow root; find it where it shows.
+const tapSwitch = async p => p.touchscreen.tap(400 - 60 + 26, 700 - 44 + 18);
+Object.assign(checks, {
+    async 'number fields get the number pad, others keep the letters'() {
+        const { p } = await desk();
+        const got = {};
+        for (const n of [ 'qty[1][20]', 'kos', 'unit_price', 'price_type', 'grn_barcode', 'remark', 'u', 'own' ]) got[n] = await pad(p, n);
+        assert.deepEqual(got, { 'qty[1][20]': 'numeric', kos: 'decimal', unit_price: 'decimal', price_type: null, grn_barcode: null, remark: null, u: null, own: 'tel' });
+        const off = await desk(false);
+        assert.equal(await pad(off.p, 'kos'), null);
+    },
+    async 'the switch changes the keyboard, keeps the focus and is remembered'() {
+        const { p } = await desk();
+        await pad(p, 'grn_barcode');
+        await tapSwitch(p);
+        assert.deepEqual(await p.evaluate(() => [ document.activeElement.name, document.activeElement.getAttribute('inputmode') ]), [ 'grn_barcode', 'decimal' ]);
+        await tapSwitch(p);
+        assert.equal(await p.evaluate(() => document.activeElement.getAttribute('inputmode')), null);
+        await pad(p, 'qty[1][20]');
+        await tapSwitch(p);
+        assert.equal(await pad(p, 'qty[1][21]'), null, 'the same column on another row');
+        await p.reload();
+        assert.equal(await pad(p, 'qty[1][20]'), null, 'after a reload');
+    },
+    async 'scanned codes arrive as scanned'() {
+        const { p } = await desk();
+        for (const code of [ '0012345678905', 'aBc-00X/9+%$.z', '(01)09501101530003(17)261231' ]) {
+            await p.evaluate(() => { grn = document.querySelector('[name=grn_barcode]'); grn.value = ''; grn.focus(); });
+            await p.keyboard.type(code);
+            assert.equal(await p.evaluate(() => grn.value), code);
+        }
+        assert.deepEqual(await p.evaluate(() => [ 'autocapitalize', 'autocorrect', 'spellcheck', 'autocomplete' ].map(a => grn.getAttribute(a))), [ 'on', 'off', 'false', 'off' ]);
+    },
+    async 'printing reaches the app from the page, a frame and a written window'() {
+        const { p } = await desk();
+        const said = await p.evaluate(async () => {
+            print();
+            const w = window.open('about:blank');
+            w.document.write('<b>bil</b>');
+            w.print();
+            return sent.filter(m => m.t === 'print');
+        });
+        assert.equal(said.length, 2);
+        assert.equal(said[0].html, undefined);
+        assert.match(said[1].html, /<b>bil<\/b>/);
+        assert.equal(said[1].url, 'https://kerja.example/');
+        const resit = await p.frames()[1].evaluate(() => { print(); return sent.at(-1); });
+        assert.match(resit.html, /<p>resit<\/p>/);
+    },
+    async 'a file made from a form is asked for with the same form'() {
+        const { p, posts } = await desk();
+        await p.fill('[name=remark]', 'dua kata & é');
+        await p.click('button[name=cara]');
+        await p.waitForFunction(() => sent.some(m => m.t === 'form'));
+        assert.equal(await p.evaluate(() => sent.find(m => m.t === 'form').action), 'https://kerja.example/eksport.php');
+        await p.waitForTimeout(300);
+        await p.evaluate(() => port.onmessage({ data: '{"t":"resend","token":"x"}' }));
+        await p.waitForFunction(() => sent.some(m => m.t === 'blob'));
+        assert.equal(Buffer.from(await p.evaluate(() => sent.find(m => m.t === 'blob').data), 'base64').toString(), 'a,b\n1,2');
+        assert.equal(posts[1], posts[0]);
+        // Forms sent by script fire no event of their own.
+        await p.evaluate(() => { sent.length = 0; f.submit(); });
+        await p.waitForFunction(() => sent.some(m => m.t === 'form'));
+    },
+});
+
 let failed = 0;
 await Promise.all(Object.entries(checks).map(async ([ name, run ]) => {
     try { await run(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 30).join('\n     ')); }

@@ -21,6 +21,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import app.nazowser.core.Db
+import app.nazowser.core.Formula
+import app.nazowser.ui.CalcState
 import app.nazowser.core.Settings
 import app.nazowser.core.Stats
 import app.nazowser.core.TabStrip
@@ -30,6 +32,8 @@ import app.nazowser.web.Tabs
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
 import app.nazowser.download.Downloads
 import app.nazowser.download.Offer
@@ -133,6 +137,30 @@ class ScreensTest {
         fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().positionInRoot.y
         assertTrue(top("Laju") < top("Sederhana") && top("Sederhana") < top("Perlahan"))
         ui.onNodeWithText("Guna yang paling laju: Laju").assertExists()
+    }
+
+    @Test fun calculator() {
+        ui.runOnIdle { CalcState.sum = "" }
+        // A swipe from the edge, as a finger does it.
+        ui.onNodeWithContentDescription("Kalkulator").performTouchInput { swipe(center, center - Offset(500f, 0f), 200) }
+        ui.waitForIdle()
+        assertTrue(CalcState.open)
+        for (k in listOf("1", "2", "0", "+", "6", "%")) ui.onNodeWithContentDescription(k).performClick()
+        ui.onNodeWithText("127.2").assertExists()
+        shot("calc")
+        Db.saveFormula(Formula(0, "Harga jual", "harga jual = sen5(kos / (1 - margin%))\nuntung = harga jual - kos"))
+        ui.waitUntil(5000) { Db.formulas.value.isNotEmpty() }
+        ui.onNodeWithText("Harga jual").performClick()
+        ui.onNodeWithContentDescription("8").performClick()
+        ui.onNodeWithContentDescription("Ruang seterusnya").performClick()
+        for (k in listOf("1", "7")) ui.onNodeWithContentDescription(k).performClick()
+        // 8 / 0.83 = 9.6386, to the nearest five sen.
+        ui.onNodeWithText("9.65").assertExists()
+        ui.onNodeWithText("1.65").assertExists()
+        shot("calc-formula")
+        ui.onNodeWithContentDescription("Tutup kalkulator").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("Kalkulator").assertExists()
     }
 
     @Test fun menuAndTabs() {

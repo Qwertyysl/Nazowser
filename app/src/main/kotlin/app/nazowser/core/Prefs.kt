@@ -43,6 +43,12 @@ data class Prefs(
     val tabStrip: TabStrip = TabStrip.HIDDEN,
     val dialSize: DialSize = DialSize.LARGE,
     val restoreTabs: Boolean = true,
+    /** Number pad for number fields that do not say they are. */
+    val smartKeyboard: Boolean = true,
+    /** Hosts that may open windows by themselves. */
+    val popups: Set<String> = emptySet(),
+    /** The calculator's handle at the edge. */
+    val calculator: Boolean = true,
 )
 
 /** Observable settings. Each field is stored under its own key. */
@@ -78,6 +84,9 @@ object Settings {
             tabStrip = enum("tabStrip", d.tabStrip),
             dialSize = enum("dialSize", d.dialSize),
             restoreTabs = store.getBoolean("restoreTabs", d.restoreTabs),
+            smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
+            popups = strings("popups", d.popups),
+            calculator = store.getBoolean("calculator", d.calculator),
         )
     }
 
@@ -108,6 +117,9 @@ object Settings {
             putString("tabStrip", p.tabStrip.name)
             putString("dialSize", p.dialSize.name)
             putBoolean("restoreTabs", p.restoreTabs)
+            putBoolean("smartKeyboard", p.smartKeyboard)
+            putStringSet("popups", p.popups)
+            putBoolean("calculator", p.calculator)
         }
     }
 

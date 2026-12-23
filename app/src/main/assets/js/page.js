@@ -5,6 +5,28 @@
     const youtube = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
     const define = (o, k, get) => { try { Object.defineProperty(o, k, { get, configurable: true }); } catch {} };
 
+    // ---- Printing and forms ----------------------------------------------
+    // WebView has no print(), and does not tell which form a file came from.
+    // content.js hears these events; it shares the document but not `window`.
+
+    const print = w => function print() {
+        const detail = w === window ? null : { html: w.document.documentElement.outerHTML, url: location.href };
+        document.dispatchEvent(new CustomEvent('nazo-print', { detail: JSON.stringify(detail) }));
+    };
+    window.print = print(window);
+    const open = window.open;
+    window.open = function(...a) {
+        const w = open.apply(window, a);
+        // Windows that are only written into get no scripts of ours.
+        try { if (w) w.print = print(w); } catch {}
+        return w;
+    };
+    const submit = HTMLFormElement.prototype.submit;
+    HTMLFormElement.prototype.submit = function() {
+        this.dispatchEvent(new CustomEvent('nazo-submit', { bubbles: true }));
+        return submit.call(this);
+    };
+
     // ---- Prefer video this phone decodes in hardware ---------------------
     // Decoding AV1 or VP9 on the CPU drains the battery and stutters.
 

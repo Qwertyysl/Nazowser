@@ -49,7 +49,7 @@ object Tabs {
     private val workers by lazy { watchServiceWorkers() }
     private var nextId = 1L
     /** The activity on screen, if any. */
-    private var activity: Context? = null
+    var activity: Context? = null; private set
     var visible = false; private set
 
     val playing: Tab? get() = list.find { it.media?.playing == true }
@@ -66,7 +66,7 @@ object Tabs {
         // Scripts are fixed when a page view is made, so settings that change
         // them need new ones.
         scope.launch {
-            Settings.flow.map { p -> listOf(p.blocking, p.allowed, p.skipCategories.isEmpty(), p.background, p.hardwareVideo, p.saver, p.darkPages) }
+            Settings.flow.map { p -> listOf(p.blocking, p.allowed, p.skipCategories.isEmpty(), p.background, p.hardwareVideo, p.saver, p.darkPages, p.smartKeyboard) }
                 .distinctUntilChanged().drop(1).collect {
                     list.filter { it != current && it.media?.playing != true }.forEach(::sleep)
                     current.view?.refresh()
@@ -93,35 +93,57 @@ object Tabs {
     }
 
     /** A tab whose page view exists right away, for a window a page opens. */
-    fun popup(opener: String): Tab {
-        val tab = add(Tab(nextId++), list.indexOf(current) + 1)
-        tab.popupOf = opener
+    fun popup(opener: Tab): Tab {
+        val tab = add(Tab(nextId++), list.indexOf(opener) + 1)
+        tab.popupOf = opener.url
+        tab.opener = opener
         tab.home = false
-        wake(tab, restore = false)
+        // Current first, so that making room does not take its page away.
         select(tab)
+        wake(tab, restore = false)
+        // The opener may write into it without ever loading a page.
+        tab.painted = true
+        sync()
         return tab
     }
 
     fun select(tab: Tab) {
         val old = current
-        if (old != tab) {
-            if (old.media?.playing != true) old.view?.onPause()
-            if (old.fullscreen != null) old.leaveFullscreen()
-        }
+        if (old != tab && old.fullscreen != null) old.leaveFullscreen()
         current = tab
         tab.lastUsed = System.nanoTime()
         Settings.mark("tab", tab.id)
-        if (tab.url.isNotEmpty() && !tab.home) whenReady { if (tab == current) wake(tab).onResume() }
+        sync()
         limit()
     }
+
+    /**
+     * Runs the page on screen and the one that plays, and rests all others.
+     * The one place that decides this: a page left resting, or gone because
+     * Android took its process, would be a blank screen.
+     */
+    fun sync() {
+        val t = current
+        fun missing() = visible && t == current && !t.home && t.view == null && t.error == null && t.url.isNotEmpty()
+        if (missing()) whenReady { if (missing()) { wake(t); sync() } }
+        list.forEach {
+            val view = it.view ?: return@forEach
+            val plays = it.media?.playing == true && (visible || Settings.now.background)
+            if (plays || visible && it == current && !it.home) view.onResume() else view.onPause()
+        }
+    }
+
+    /** The network is back: load the page that failed without it. */
+    fun reconnected() { current.run { if (!home && offline && error != null) reload() } }
 
     fun close(tab: Tab, undo: Boolean = true) {
         val at = list.indexOf(tab)
         if (at < 0) return
         sleep(tab)
         list.removeAt(at)
+        list.forEach { if (it.opener == tab) it.opener = null }
         closed = if (undo && tab.url.isNotEmpty()) at to tab else null
-        if (tab == current) select(list.getOrNull(at) ?: list.lastOrNull() ?: add(Tab(nextId++)))
+        if (tab == current) select(tab.opener?.takeIf { it in list } ?: list.getOrNull(at) ?: list.lastOrNull() ?: add(Tab(nextId++)))
         save()
     }
     fun undoClose() {
@@ -153,9 +175,10 @@ object Tabs {
         tab.view = view
         val state = tab.saved
         tab.saved = null
+        tab.painted = false
         view.installScripts(tab.url)
         if (state != null && view.restoreState(state) != null) Unit
-        else if (restore) view.go(tab.url)
+        else if (restore) { tab.loading = true; view.go(tab.url) }
         limit()
         return view
     }
@@ -176,7 +199,9 @@ object Tabs {
     }
 
     private fun limit(keep: Int = liveLimit) {
-        val idle = list.filter { it.view != null && it != current && it.media?.playing != true }.sortedByDescending { it.lastUsed }
+        // A page that opened a window still talks to it.
+        val openers = list.mapNotNull { t -> t.opener.takeIf { t.view != null } }
+        val idle = list.filter { it.view != null && it != current && it.media?.playing != true && it !in openers }.sortedByDescending { it.lastUsed }
         idle.drop((keep - 1).coerceAtLeast(0)).forEach(::sleep)
     }
 
@@ -199,15 +224,14 @@ object Tabs {
 
     fun shown() {
         visible = true
-        if (!current.home) current.view?.onResume()
+        sync()
         PlaybackService.sync()
     }
 
     /** The browser left the screen: stop everything that is not playing. */
     fun hidden() {
         visible = false
-        val keep = if (Settings.now.background) playing else null
-        list.forEach { if (it != keep) it.view?.onPause() }
+        sync()
         save()
         Blocker.flush()
         CookieManager.getInstance().flush()

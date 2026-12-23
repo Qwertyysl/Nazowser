@@ -210,11 +210,42 @@
         document.addEventListener('loadstart', watchId, true);
     }
 
+    // ---- Printing --------------------------------------------------------
+
+    document.addEventListener('nazo-print', e => {
+        const other = JSON.parse(e.detail);
+        if (other) send({ t: 'print', ...other });
+        else if (top) send({ t: 'print' });
+        // Only a whole view can be printed, so a frame goes separately.
+        else send({ t: 'print', html: document.documentElement.outerHTML, url: location.href });
+    });
+
+    // ---- Files that answer a form ----------------------------------------
+
+    let form = null;
+    const remember = (f, button) => {
+        if (!(f instanceof HTMLFormElement)) return;
+        const method = button?.getAttribute('formmethod') || f.getAttribute('method') || '';
+        if (method.toLowerCase() !== 'post') return;
+        let body;
+        try { body = new FormData(f, button); } catch { body = new FormData(f); }
+        // Older engines ignore the button.
+        if (button?.name && !body.has(button.name)) body.append(button.name, button.value);
+        const action = new URL(button?.getAttribute('formaction') || f.getAttribute('action') || location.href, document.baseURI).href.split('#')[0];
+        form = { action, body: /multipart/i.test(f.getAttribute('enctype') ?? '') ? body : new URLSearchParams([ ...body ].map(([ k, v ]) => [ k, typeof v === 'string' ? v : v.name ])) };
+        send({ t: 'form', action });
+    };
+    // On window, so that the page's own handlers have filled in the form.
+    window.addEventListener('submit', e => { if (!e.defaultPrevented) remember(e.target, e.submitter); });
+    window.addEventListener('nazo-submit', e => remember(e.target));
+
     // ---- Saving files the page made itself -------------------------------
 
     const saveBlob = async ({ url, token }) => {
         try {
-            const blob = await (await fetch(url)).blob();
+            const reply = await (url ? fetch(url) : fetch(form.action, { method: 'POST', body: form.body, credentials: 'include' }));
+            if (!reply.ok) throw 0;
+            const blob = await reply.blob();
             const step = 600_000;
             for (let at = 0; at === 0 || at < blob.size; at += step) {
                 const bytes = new Uint8Array(await blob.slice(at, at + step).arrayBuffer());
@@ -230,7 +261,7 @@
         if (m.t === 'cosmetics') onCosmetics(m);
         else if (m.t === 'css') addCss(m.css);
         else if (m.t === 'control') control(m);
-        else if (m.t === 'blob') saveBlob(m);
+        else if (m.t === 'blob' || m.t === 'resend') saveBlob(m);
         else if (m.t === 'segments' && m.id === videoId) segments = m.list;
     };
     if (config.cosmetics) send({ t: 'page', url: location.href, top });

@@ -1,10 +1,14 @@
 package app.nazowser.ui
 
+import android.app.Activity
+import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -14,8 +18,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.nazowser.App
 import java.util.Locale
 
@@ -41,6 +51,22 @@ fun duration(s: Long): String = when {
 
 fun Context.copy(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
 fun Context.shareText(text: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+
+/** Asks Android to open links from every app here; `null` when it already does, or cannot. */
+@Composable
+fun offerDefaultBrowser(): (() -> Unit)? {
+    val context = LocalContext.current
+    val roles = remember { context.getSystemService(RoleManager::class.java) }
+    var held by remember { mutableStateOf(roles.isRoleHeld(RoleManager.ROLE_BROWSER)) }
+    // Also changes in the system's own settings.
+    LifecycleResumeEffect(Unit) { held = roles.isRoleHeld(RoleManager.ROLE_BROWSER); onPauseOrDispose {} }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        held = roles.isRoleHeld(RoleManager.ROLE_BROWSER)
+        // After two refusals Android stops asking, so go where it can be set.
+        if (!held && r.resultCode != Activity.RESULT_OK) runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+    }
+    return if (held || !roles.isRoleAvailable(RoleManager.ROLE_BROWSER)) null else { -> ask.launch(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER)) }
+}
 
 @Composable
 fun Action(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) =

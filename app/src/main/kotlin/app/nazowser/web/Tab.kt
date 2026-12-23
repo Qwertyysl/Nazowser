@@ -37,6 +37,14 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var media by mutableStateOf<Media?>(null)
     var desktop by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** The page did not load because of the connection, so try when it is back. */
+    var offline = false
+    /** Something of the page can be seen. */
+    var painted by mutableStateOf(false)
+    /** Address already tried again by itself after a failure. */
+    var retried: String? = null
+    /** HTTP status of the page now loading, when it is an error. */
+    var status = 0
     var fullscreen by mutableStateOf<View?>(null)
     var fullscreenDone: WebChromeClient.CustomViewCallback? = null
     var lastUsed = 0L
@@ -48,6 +56,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     @Volatile var page: String? = url.ifEmpty { null }
     /** Address of the page that opened this tab, until its first page is through. */
     @Volatile var popupOf: String? = null
+    /** The tab whose page opened this one; "back" returns to it. */
+    var opener: Tab? = null
 
     private val counter = AtomicInteger()
     /** What was blocked on this page, and how often. */
@@ -68,24 +78,34 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     val shownTitle get() = if (home) "Laman utama" else title.ifBlank { hostOf(url).ifEmpty { url } }
 
     fun load(input: String) {
+        // Do not show the page from before as if it were the new one.
+        if (home) painted = false
         home = false
         url = input
         page = input
         error = null
-        Tabs.whenReady { Tabs.wake(this, restore = false).go(input) }
+        loading = true
+        progress = 0f
+        Tabs.whenReady { Tabs.wake(this, restore = false).go(input); Tabs.sync() }
     }
-    fun reload() { error = null; view?.reload() ?: load(url) }
-    fun stop() = view?.stopLoading()
+    fun reload() {
+        error = null
+        loading = true
+        view?.reload() ?: load(url)
+    }
+    fun stop() { view?.stopLoading(); loading = false }
 
     /** Back in the page's history, or to the home screen from the first page. */
     fun back(): Boolean {
         if (fullscreen != null) { leaveFullscreen(); return true }
         if (home) return false
-        if (canBack) view?.goBack() else { home = true; view?.onPause() }
+        if (canBack) view?.goBack()
+        else if (opener != null) Tabs.close(this)
+        else goHome()
         return true
     }
-    fun forward() { if (home && url.isNotEmpty()) { home = false; if (error == null) Tabs.whenReady { Tabs.wake(this).onResume() } } else view?.goForward() }
-    fun goHome() { home = true }
+    fun forward() { if (home && url.isNotEmpty()) { home = false; Tabs.sync() } else view?.goForward() }
+    fun goHome() { home = true; Tabs.sync() }
 
     fun leaveFullscreen() {
         fullscreen = null
