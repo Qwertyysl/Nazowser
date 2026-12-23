@@ -47,6 +47,8 @@ object Tabs {
 
     /** Pages kept in memory at once, by how much the device has. */
     private var liveLimit = 3
+    /** Set up with the first page, as it starts the engine. */
+    private val workers by lazy { watchServiceWorkers() }
     private var nextId = 1L
     /** The activity on screen, if any. */
     private var activity: Context? = null
@@ -149,6 +151,7 @@ object Tabs {
     /** Makes sure the tab has a page view, restoring what it had. */
     fun wake(tab: Tab, restore: Boolean = true): NazoWebView {
         tab.view?.let { return it }
+        workers
         val view = NazoWebView(MutableContextWrapper(activity ?: app), tab)
         tab.view = view
         val state = tab.saved

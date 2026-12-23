@@ -1,0 +1,133 @@
+// Runs the injected scripts in Chromium against made-up YouTube pages:
+//   (cd rust && NAZO_DUMP=/tmp/yt.js cargo test --test filters)
+//   node tools/test-scripts.mjs /tmp/yt.js
+import { createRequire } from 'node:module';
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(execSync('npm root -g').toString().trim() + '/playwright')); }
+const js = name => readFileSync(new URL(`../app/src/main/assets/js/${name}.js`, import.meta.url), 'utf8');
+const scriptlets = readFileSync(process.argv[2], 'utf8');
+const config = { blocking: true, background: true, saver: true, maxHeight: 720, noAv1: true, noVp9: true, sponsor: true, cosmetics: true };
+const withConfig = s => s.replace('/*CONFIG*/{}', JSON.stringify(config));
+
+const reply = {
+    playabilityStatus: { status: 'OK' }, videoDetails: { videoId: 'dQw4w9WgXcQ', title: 'Uji' }, streamingData: { formats: [ { itag: 18 } ] },
+    adPlacements: [ { adPlacementRenderer: {} } ], adSlots: [ { adSlotRenderer: {} } ], playerAds: [ {} ],
+};
+// One minute of quiet tone, 8-bit mono at 8 kHz.
+const wav = (() => {
+    const n = 8000 * 60, b = Buffer.alloc(44 + n);
+    b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+    b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
+    for (let i = 0; i < n; i++) b[44 + i] = 128 + 4 * Math.sin(i / 5);
+    return b;
+})();
+const html = `<!doctype html><title>Uji</title><script>var ytInitialPlayerResponse = ${JSON.stringify(reply)};</script>
+<div id=movie_player class="html5-video-player"><video></video></div><div class=iklan>iklan</div>
+<script>
+  window.quality = []; movie_player.setPlaybackQualityRange = (...a) => quality.push(a); movie_player.getVideoData = () => ({ video_id: 'dQw4w9WgXcQ' });
+  window.seen = 0; document.addEventListener('visibilitychange', () => seen++);
+  window.ready = fetch('/a.wav').then(r => r.blob()).then(b => { document.querySelector('video').src = URL.createObjectURL(b); });
+</script>`;
+
+const browser = await chromium.launch({ args: [ '--autoplay-policy=no-user-gesture-required' ] });
+const open = async (inject, page) => {
+    const context = await browser.newContext();
+    const p = await context.newPage();
+    const errors = [];
+    p.on('pageerror', e => errors.push(e.message));
+    await p.route('**/*', r => {
+        const path = new URL(r.request().url()).pathname;
+        if (path === '/a.wav') return r.fulfill({ contentType: 'audio/wav', body: wav });
+        if (path.startsWith('/youtubei/')) return r.fulfill({ contentType: 'application/json', body: JSON.stringify(reply) });
+        return r.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "style-src 'none'" }, body: html });
+    });
+    if (inject) {
+        await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => {
+            m = JSON.parse(m); sent.push(m);
+            const say = o => setTimeout(() => port.onmessage({ data: JSON.stringify(o) }));
+            if (m.t === 'page') say({ t: 'cosmetics', css: '.iklan{display:none!important}', procedural: [], generic: true, exceptions: [] });
+            if (m.t === 'generic') say({ t: 'css', css: '' });
+            if (m.t === 'segments') say({ t: 'segments', id: m.id, list: [ { start: 2, end: 20, category: 'sponsor' }, { start: 21, end: 30, category: 'intro' } ] });
+        } }; globalThis.nazo = port;`);
+        for (const s of [ withConfig(js('page')), withConfig(js('content')), scriptlets ]) await p.addInitScript({ content: s });
+    }
+    await p.goto(page);
+    await p.evaluate(() => ready);
+    return { p, errors };
+};
+const ads = p => p.evaluate(async () => {
+    const has = o => [ 'adPlacements', 'adSlots', 'playerAds' ].filter(k => o[k] !== undefined && o[k]?.length !== 0);
+    const url = 'https://' + location.host + '/youtubei/v1/player?prettyPrint=false';
+    const viaFetch = await (await fetch(new Request(url, { method: 'POST', body: '{}' }))).json();
+    const viaXhr = await new Promise(done => { const x = new XMLHttpRequest(); x.open('POST', url); x.onload = () => done(JSON.parse(x.responseText)); x.send('{}'); });
+    return { page: has(ytInitialPlayerResponse), fetch: has(viaFetch), xhr: has(viaXhr), ok: [ ytInitialPlayerResponse, viaFetch, viaXhr ].every(o => o.playabilityStatus.status === 'OK' && o.streamingData.formats.length === 1) };
+});
+
+const watch = 'https://m.youtube.com/watch?v=dQw4w9WgXcQ';
+const checks = {
+    async 'the made-up page has ads without us'() {
+        const { p } = await open(false, watch);
+        const a = await ads(p);
+        assert.equal(a.page.length + a.fetch.length + a.xhr.length, 9);
+    },
+    async 'ads are removed, the video is not'() {
+        const { p, errors } = await open(true, watch);
+        assert.deepEqual(await ads(p), { page: [], fetch: [], xhr: [], ok: true });
+        assert.deepEqual(errors, []);
+        assert.deepEqual(await p.evaluate(() => [ typeof safeSelf, typeof setConstant, typeof scriptletGlobals ]), [ 'undefined', 'undefined', 'undefined' ]);
+    },
+    async 'elements hide despite the page policy; port is out of reach'() {
+        const { p } = await open(true, watch);
+        await p.waitForFunction(() => getComputedStyle(document.querySelector('.iklan')).display === 'none', null, { timeout: 5000 });
+        assert.equal(await p.evaluate(() => typeof nazo), 'undefined');
+    },
+    async 'sponsor and intro are skipped once'() {
+        const { p } = await open(true, watch);
+        await p.evaluate(() => { const v = document.querySelector('video'); window.jumps = []; let last = 0; v.addEventListener('seeking', () => jumps.push([ last, v.currentTime ])); v.addEventListener('timeupdate', () => { last = v.currentTime; }); return v.play(); });
+        await p.waitForFunction(() => sent.filter(m => m.t === 'skipped').length === 2, null, { timeout: 15000 });
+        const jumps = await p.evaluate(() => jumps);
+        assert.equal(Math.round(jumps[0][1]), 20);
+        assert.equal(Math.round(jumps[1][1]), 30);
+        await p.evaluate(() => { document.querySelector('video').currentTime = 5; });
+        await p.waitForTimeout(1500);
+        const at = await p.evaluate(() => document.querySelector('video').currentTime);
+        assert.ok(at > 5 && at < 9, `went back to 5, now at ${at}`);
+    },
+    async 'the page always thinks it is visible'() {
+        const { p } = await open(true, watch);
+        const r = await p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); return [ document.hidden, document.visibilityState, seen ]; });
+        assert.deepEqual(r, [ false, 'visible', 0 ]);
+    },
+    async 'automatic quality is capped and heavy codecs refused'() {
+        const { p } = await open(true, watch);
+        await p.evaluate(() => document.querySelector('video').play());
+        await p.waitForFunction(() => quality.length > 0, null, { timeout: 5000 });
+        assert.deepEqual(await p.evaluate(() => quality), [ [ 'tiny', 'hd720' ] ]);
+        assert.deepEqual(await p.evaluate(() => [ 'video/webm; codecs="vp9"', 'video/mp4; codecs="av01.0.05M.08"' ].map(t => MediaSource.isTypeSupported(t))), [ false, false ]);
+    },
+    async 'an ad that gets through is rushed and muted'() {
+        const { p } = await open(true, watch);
+        await p.evaluate(() => { movie_player.classList.add('ad-showing'); return document.querySelector('video').play(); });
+        await p.waitForFunction(() => { const v = document.querySelector('video'); return v.muted && v.currentTime > 59; }, null, { timeout: 5000 });
+        await p.evaluate(() => { movie_player.classList.remove('ad-showing'); const v = document.querySelector('video'); v.currentTime = 40; return v.play(); });
+        await p.waitForFunction(() => !document.querySelector('video').muted, null, { timeout: 5000 });
+    },
+    async 'playback is reported for the notification'() {
+        const { p } = await open(true, watch);
+        await p.evaluate(() => document.querySelector('video').play());
+        await p.waitForFunction(() => sent.some(m => m.t === 'media' && m.playing), null, { timeout: 5000 });
+        await p.evaluate(() => port.onmessage({ data: '{"t":"control","cmd":"pause"}' }));
+        await p.waitForFunction(() => sent.at(-1).t === 'media' && !sent.at(-1).playing, null, { timeout: 5000 });
+    },
+};
+let failed = 0;
+await Promise.all(Object.entries(checks).map(async ([ name, run ]) => {
+    try { await run(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 12).join('\n     ')); }
+}));
+await browser.close();
+process.exit(failed ? 1 : 0);

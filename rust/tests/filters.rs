@@ -45,6 +45,8 @@ fn blocks_ads_and_allows_content() {
 fn youtube_gets_its_scriptlets() {
     load();
     let c = filters::cosmetics("https://m.youtube.com/watch?v=dQw4w9WgXcQ");
+    // For tools/test-scripts.mjs, which runs them in a real browser.
+    if let Ok(path) = std::env::var("NAZO_DUMP") { fs::write(path, &c.script).unwrap(); }
     for needle in ["adPlacements", "playerAds", "adSlots", "jsonPrune(", "setConstant(", "jsonPruneFetchResponse(", "jsonEditFetchResponse("] {
         assert!(c.script.contains(needle), "missing {needle}");
     }

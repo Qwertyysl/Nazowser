@@ -19,6 +19,11 @@ static ENGINE: ArcSwapOption<Engine> = ArcSwapOption::const_empty();
 const TRUSTED_PREFIX: &str = "ublock-";
 const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 
+/// uBO has this rule for www.youtube.com only; on the other hosts it counts on
+/// responses going through `JSON.parse`.
+const OWN: &str = "m.youtube.com,music.youtube.com,youtube-nocookie.com##+js(json-prune-fetch-response, adPlacements adSlots playerAds \
+    playerResponse.adPlacements playerResponse.adSlots playerResponse.playerAds, , propsToMatch, /\\/(player|get_watch)(\\?|$)/)";
+
 /// Conditions for uBO's `!#if`. We behave like uBO on Chromium for Android,
 /// except that we cannot rewrite response bodies (`cap_html_filtering`), so
 /// lists must give us their script-based alternatives.
@@ -71,6 +76,7 @@ pub fn compile(dir: &Path) -> io::Result<Engine> {
         set.add_filter_list(preprocess(&text), ParseOptions { permissions, ..Default::default() });
         any = true;
     }
+    set.add_filter_list(OWN.into(), ParseOptions::default());
     if !any { return Err(io::Error::new(io::ErrorKind::NotFound, "no filter lists")) }
     Ok(Engine::new_with_filter_set(set))
 }
@@ -178,7 +184,11 @@ pub fn cosmetics(url: &str) -> Cosmetics {
     }
     Cosmetics {
         css,
-        script: r.injected_script,
+        // uBO's scriptlets expect these globals; without them the first one to
+        // run on a page throws. The function keeps their names from the page.
+        script: if r.injected_script.is_empty() { String::new() } else {
+            format!("(() => {{\nconst scriptletGlobals = {{}};\n{}\n}})();", r.injected_script)
+        },
         procedural,
         exceptions: r.exceptions.into_iter().collect(),
         generic: !r.generichide,
