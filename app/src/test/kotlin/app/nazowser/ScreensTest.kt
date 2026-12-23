@@ -322,6 +322,50 @@ class ScreensTest {
         }
     }
 
+    /** Laying out a heavy page anew for each step of the keyboard is what makes it stutter. */
+    @Test fun keyboardMovesPageOnce() {
+        val tab = Tab(9_000, "https://berita.example/", "Berita").also { it.error = "ujian"; it.painted = true }
+        for (below in listOf(false, true)) {
+            Settings.update { copy(barAtBottom = below) }
+            ui.runOnUiThread { if (tab !in Tabs.list) Tabs.list += tab; Tabs.select(tab) }
+            ui.waitForIdle()
+            val root = ui.activity.window.decorView
+            fun all(v: android.view.View): List<android.view.View> = listOf(v) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
+            val page = all(root).single { it.javaClass == android.widget.FrameLayout::class.java && it.parent.javaClass.name.contains("ViewFactoryHolder") }
+            val heights = ArrayList<Int>()
+            page.addOnLayoutChangeListener { _, _, t, _, b, _, _, _, _ -> if (heights.lastOrNull() != b - t) heights += b - t }
+            val whole = page.height
+            fun insets(keyboard: Int) = android.view.WindowInsets.Builder()
+                .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, 48, 0, 0))
+                .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, 40))
+                .setInsets(android.view.WindowInsets.Type.ime(), android.graphics.Insets.of(0, 0, 0, keyboard))
+                .setVisible(android.view.WindowInsets.Type.ime(), keyboard > 0).build()
+            fun bar() = ui.onNodeWithContentDescription("Menu").fetchSemanticsNode().boundsInRoot.bottom
+            ui.runOnUiThread { root.dispatchApplyWindowInsets(insets(0)) }
+            ui.waitForIdle()
+            val low = bar()
+            for ((from, to) in listOf(0 to 700, 700 to 0)) {
+                heights.clear()
+                val move = android.view.WindowInsetsAnimation(android.view.WindowInsets.Type.ime(), null, 285)
+                val bounds = android.view.WindowInsetsAnimation.Bounds(android.graphics.Insets.NONE, android.graphics.Insets.of(0, 0, 0, 700))
+                ui.runOnUiThread { root.dispatchWindowInsetsAnimationPrepare(move); root.dispatchApplyWindowInsets(insets(to)); root.dispatchWindowInsetsAnimationStart(move, bounds) }
+                val bars = ArrayList<Float>()
+                for (i in 0..10) {
+                    ui.runOnUiThread { move.fraction = i / 10f; root.dispatchWindowInsetsAnimationProgress(insets(from + (to - from) * i / 10), listOf(move)) }
+                    ui.waitForIdle()
+                    bars += bar()
+                }
+                ui.runOnUiThread { root.dispatchWindowInsetsAnimationEnd(move) }
+                ui.waitForIdle()
+                assertEquals("heights of the page, bar below $below, $from to $to: $heights (whole $whole)", 1, heights.size)
+                // A bar at the foot still rides on the keyboard.
+                if (below) for (i in 0..10) assertEquals("bar at step $i of $bars", low - (maxOf(40, from + (to - from) * i / 10) - 40), bars[i], 1f)
+            }
+        }
+        Settings.update { copy(barAtBottom = false) }
+        ui.runOnIdle { Tabs.closeAll() }
+    }
+
     @Test fun barAndTabsBelow() {
         Settings.update { copy(barAtBottom = true, tabStrip = TabStrip.BOTTOM) }
         shot("bar-below")

@@ -18,12 +18,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -102,7 +98,7 @@ fun DownloadNotice(bottom: Boolean, onOpen: () -> Unit) = BoxWithConstraints(Mod
     }
     val c = MaterialTheme.colorScheme
     AnimatedVisibility(
-        visible, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)).padding(12.dp, 0.dp, 12.dp, if (bottom) 72.dp else 20.dp),
+        visible, Modifier.align(Alignment.BottomCenter).ridesKeyboard().aboveKeyboard().padding(12.dp, 0.dp, 12.dp, if (bottom) 72.dp else 20.dp),
         enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
     ) {
         val n = shown ?: return@AnimatedVisibility

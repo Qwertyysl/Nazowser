@@ -13,6 +13,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -163,21 +162,23 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         else AddressBar(tab, p, onEdit = { editing = true }, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onTabs = { go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).aboveKeyboard()) {
             if (p.tabStrip == TabStrip.TOP) Strip()
             if (!p.barAtBottom) bar()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageArea(tab, p)
                 if (tab.home) Home(p, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onOpen = tab::load)
-                if (top == tab) Column(Modifier.align(Alignment.BottomCenter)) { Notices(); UsualRow(tab) }
+                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); UsualRow(tab) }
             }
-            if (p.barAtBottom) bar()
-            if (p.tabStrip == TabStrip.BOTTOM) Strip()
+            Column(Modifier.ridesKeyboard()) {
+                if (p.barAtBottom) bar()
+                if (p.tabStrip == TabStrip.BOTTOM) Strip()
+            }
         }
         if (top != tab) WindowLayer(top, p) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 PageArea(top, p)
-                Column(Modifier.align(Alignment.BottomCenter)) { Notices(); UsualRow(top) }
+                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); UsualRow(top) }
             }
         }
         if (editing) Edit(tab, p) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
@@ -305,7 +306,7 @@ private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
         found = if (text.text == start) emptyList() else withContext(Dispatchers.IO) { Db.suggest(text.text.trim()) }
     }
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing), verticalArrangement = if (p.barAtBottom) Arrangement.Bottom else Arrangement.Top) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard)).then(if (p.barAtBottom) Modifier.ridesKeyboard() else Modifier), verticalArrangement = if (p.barAtBottom) Arrangement.Bottom else Arrangement.Top) {
             val field = @Composable {
                 TextField(
                     text, { text = it }, Modifier.fillMaxWidth().padding(12.dp, 8.dp).focusRequester(focus), shape = CircleShape, singleLine = true,

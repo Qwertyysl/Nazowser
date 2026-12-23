@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -61,7 +60,7 @@ fun WindowLayer(tab: Tab, p: Prefs, page: @Composable ColumnScope.() -> Unit) = 
         if (tab.url.isEmpty() && tab.title.isEmpty()) delay(350)
         grown.animateTo(1f, tween(220))
     }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = grown.value }.background(c.scrim.copy(alpha = .5f)).pointerInput(Unit) { detectTapGestures {} }.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime)).padding(10.dp, 34.dp, 10.dp, 22.dp)) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = grown.value }.background(c.scrim.copy(alpha = .5f)).pointerInput(Unit) { detectTapGestures {} }.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.keyboard)).padding(10.dp, 34.dp, 10.dp, 22.dp)) {
         Surface(
             Modifier.fillMaxSize().graphicsLayer { scaleX = .92f + .08f * grown.value; scaleY = scaleX }, RoundedCornerShape(24.dp), c.surface, shadowElevation = 12.dp,
         ) {
