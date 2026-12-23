@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -31,10 +32,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -94,7 +97,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-enum class Screen { PAGE, TABS, DOWNLOADS, SETTINGS, DNS, BOOKMARKS, HISTORY }
+enum class Screen { PAGE, TABS, DOWNLOADS, SETTINGS, DNS, BOOKMARKS, HISTORY, STATS }
 
 @Composable
 fun Browser(p: Prefs, screen: Screen, go: (Screen) -> Unit) {
@@ -105,8 +108,9 @@ fun Browser(p: Prefs, screen: Screen, go: (Screen) -> Unit) {
             Screen.PAGE -> Page(p, go)
             Screen.TABS -> TabsScreen(back)
             Screen.DOWNLOADS -> DownloadsScreen(back)
-            Screen.SETTINGS -> SettingsScreen(p, back) { go(Screen.DNS) }
+            Screen.SETTINGS -> SettingsScreen(p, back, go)
             Screen.DNS -> DnsScreen(p, back)
+            Screen.STATS -> StatsScreen(back)
             Screen.BOOKMARKS, Screen.HISTORY -> LibraryScreen(if (s == Screen.HISTORY) 1 else 0, back) { url -> Tabs.current.load(url); go(Screen.PAGE) }
         }
     }
@@ -131,7 +135,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
 
     val bar = @Composable {
         if (finding) FindBar(tab) { finding = false; tab.view?.clearMatches() }
-        else AddressBar(tab, p, onEdit = { editing = true }, onShield = { shield = true }, onTabs = { Tabs.capture(tab); go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
+        else AddressBar(tab, p, onEdit = { editing = true }, onShield = { shield = true }, onTabs = { go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
@@ -139,7 +143,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             if (!p.barAtBottom) bar()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageView(tab)
-                if (tab.home) Home(p, onSearch = { editing = true }, onOpen = tab::load)
+                if (tab.home) Home(p, onSearch = { editing = true }, onStats = { go(Screen.STATS) }, onOpen = tab::load)
                 val error = tab.error
                 if (error != null && !tab.home) Trouble(tab, error, p)
                 if (tab.loading && !tab.home) LinearProgressIndicator({ tab.progress.coerceAtLeast(.08f) }, Modifier.fillMaxWidth().align(if (p.barAtBottom) Alignment.BottomCenter else Alignment.TopCenter))
@@ -154,7 +158,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         }
     }
     if (menu) Menu(tab, onFind = { finding = true }, go = go) { menu = false }
-    if (shield) ShieldSheet(tab, p) { shield = false }
+    if (shield) ShieldSheet(tab, p, { go(Screen.STATS) }) { shield = false }
 }
 
 /** Hosts whichever tab's page is current; the views outlive this. */
@@ -176,14 +180,14 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onShield: () -> U
     val c = MaterialTheme.colorScheme
     val host = hostOf(tab.url)
     val on = p.blocking && host !in p.allowed
-    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (tab.home) Action(Icons.Star, "Penanda dan sejarah", onClick = onBookmarks) else Action(Icons.Home, "Laman utama", onClick = tab::goHome)
         Row(
-            Modifier.weight(1f).height(48.dp).clip(CircleShape).background(c.surfaceContainerHigh).clickable(onClickLabel = "Ubah alamat", onClick = onEdit),
+            Modifier.weight(1f).height(42.dp).clip(CircleShape).background(c.surfaceContainerHigh).clickable(onClickLabel = "Ubah alamat", onClick = onEdit),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                Modifier.height(48.dp).clip(CircleShape).clickable(onClick = onShield).padding(start = 14.dp, end = 8.dp).semantics { contentDescription = "${tab.blocked} disekat di laman ini" },
+                Modifier.height(42.dp).clip(CircleShape).clickable(onClick = onShield).padding(start = 14.dp, end = 8.dp).semantics { contentDescription = "${tab.blocked} disekat di laman ini" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Shield, null, Modifier.size(20.dp), tint = if (on) c.primary else c.outline)
@@ -314,18 +318,28 @@ private fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: ()
 }
 
 @Composable
-private fun ShieldSheet(tab: Tab, p: Prefs, onClose: () -> Unit) {
+private fun ShieldSheet(tab: Tab, p: Prefs, onStats: () -> Unit, onClose: () -> Unit) {
     val host = hostOf(tab.url)
     ModalBottomSheet(onClose) {
         Column(Modifier.padding(bottom = 20.dp)) {
             if (!tab.home) {
                 Text("${tab.blocked}", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.displayMediumEmphasized, color = MaterialTheme.colorScheme.primary)
                 Text("permintaan iklan dan penjejak disekat di $host", Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp))
+                val sites = remember(tab.blocked) { tab.sites.entries.map { it.key to it.value }.sortedByDescending { it.second } }
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+                    sites.forEach { (site, n) ->
+                        Row(Modifier.padding(vertical = 4.dp)) {
+                            Text(site, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                            Text("$n", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
                 Toggle("Sekat di laman ini", null, p.blocking && host !in p.allowed) { on ->
                     if (p.blocking) Settings.update { copy(allowed = if (on) allowed - host else allowed + host) } else Settings.update { copy(blocking = true) }
                 }
             }
             Toggle("Sekat di semua laman", null, p.blocking) { Settings.update { copy(blocking = it) } }
+            TextButton({ onClose(); onStats() }, Modifier.padding(horizontal = 12.dp)) { Icon(Icons.Chart, null); Text("Lihat statistik penuh", Modifier.padding(start = 8.dp)) }
         }
     }
 }

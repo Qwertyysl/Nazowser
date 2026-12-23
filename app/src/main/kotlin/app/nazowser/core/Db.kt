@@ -12,7 +12,7 @@ data class Page(val url: String, val title: String, val time: Long = 0)
 data class Dial(val id: Long, val title: String, val url: String, val color: Int)
 data class SavedTab(val id: Long, val url: String, val title: String)
 
-/** History, bookmarks, speed dial and open tabs. */
+/** History, bookmarks, speed dial, open tabs and counts. */
 object Db {
     private lateinit var helper: SQLiteOpenHelper
     val db: SQLiteDatabase get() = helper.writableDatabase
@@ -23,7 +23,7 @@ object Db {
     val bookmarks = MutableStateFlow<List<Page>>(emptyList())
 
     fun init(context: Context) {
-        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 1) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 2) {
             override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
@@ -36,6 +36,7 @@ object Db {
                         "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
                         "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
                 )
+                onUpgrade(db, 1, 2)
                 listOf(
                     Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
                     Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
@@ -45,7 +46,8 @@ object Db {
                     db.execSQL("INSERT INTO dials(pos,title,url,color) VALUES(?,?,?,?)", arrayOf<Any>(i, t, u, c.toInt()))
                 }
             }
-            override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+            override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) =
+                db.execSQL("CREATE TABLE stats(day INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day,kind,name)) WITHOUT ROWID")
         }
         io.execute { loadDials(); loadBookmarks() }
     }
@@ -116,7 +118,7 @@ object Db {
     }
     fun tabs(): List<SavedTab> = query("SELECT id,url,title FROM tabs ORDER BY pos") { SavedTab(it.getLong(0), it.getString(1), it.getString(2)) }
 
-    private inline fun transaction(body: () -> Unit) {
+    inline fun transaction(body: () -> Unit) {
         db.beginTransaction()
         try { body(); db.setTransactionSuccessful() } finally { db.endTransaction() }
     }

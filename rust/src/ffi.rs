@@ -162,14 +162,17 @@ native! {
     }
 
     // [length of head, u32 LE][head JSON][body], or null.
-    Java_app_nazowser_core_Native_fetchImage(env, url: JString<'l>, headers: JString<'l>, cache: JString<'l>) -> JByteArray<'l> {
+    Java_app_nazowser_core_Native_fetchImage(env, url: JString<'l>, original: JString<'l>, headers: JString<'l>, cache: JString<'l>) -> JByteArray<'l> {
         let (url, headers, cache) = (url.try_to_string(env)?, headers.try_to_string(env)?, cache.try_to_string(env)?);
         let headers: Vec<(String, String)> = serde_json::from_str(&headers).unwrap_or_default();
-        match rt().block_on(saver::fetch(&url, &headers, Path::new(&cache))) {
+        let original = original.try_to_string(env)?;
+        match rt().block_on(saver::fetch(&url, Some(&*original).filter(|o| !o.is_empty()), &headers, Path::new(&cache))) {
             Ok((head, body)) => env.byte_array_from_slice(&[&(head.len() as u32).to_le_bytes(), &head[..], &body].concat()),
             Err(_) => Ok(JByteArray::default()),
         }
     }
+
+    Java_app_nazowser_core_Native_takeSaved(_env) -> jlong { Ok(saver::take_saved() as jlong) }
 
     Java_app_nazowser_core_Native_trimCache(env, cache: JString<'l>) -> () {
         saver::trim(Path::new(&cache.try_to_string(env)?));

@@ -65,6 +65,9 @@ struct Segment {
     end: u64,
     #[serde(skip)]
     busy: bool,
+    /// Bytes received for it in this session.
+    #[serde(skip)]
+    got: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -77,6 +80,8 @@ pub struct Status {
     pub done: u64,
     /// Bytes per second right now, all connections together.
     pub speed: u64,
+    /// The part of `speed` one connection would give without the others.
+    pub base: u64,
     /// Measured speed of a single connection, 0 until known.
     pub normal: u64,
     /// Best measured speed with several connections, 0 until known.
@@ -91,7 +96,27 @@ pub struct Status {
     pub transient: bool,
 }
 
-struct Meter { samples: Vec<(Instant, u64)>, normal: u64, boosted: u64 }
+struct Meter {
+    samples: Vec<(Instant, u64)>,
+    /// `Segment::got` of every segment, at the times of `samples`.
+    lanes: Vec<Vec<u64>>,
+    normal: u64,
+    boosted: u64,
+}
+
+impl Meter {
+    /// What one connection alone would give right now. The fastest one shows
+    /// it when the server limits each connection; when the line itself is the
+    /// limit they only share it, which the speed measured at the start tells.
+    fn base(&self, speed: u64) -> u64 {
+        let (Some(a), Some(b)) = (self.lanes.first(), self.lanes.last()) else { return speed };
+        let secs = (self.samples[self.samples.len() - 1].0 - self.samples[0].0).as_secs_f64();
+        if secs < 0.1 { return speed }
+        let fastest = b.iter().enumerate().map(|(i, n)| n - a.get(i).unwrap_or(&0)).max().unwrap_or(0) as f64 / secs;
+        let share = if self.boosted > 0 { speed as f64 * self.normal as f64 / self.boosted as f64 } else { 0. };
+        (fastest.max(share) as u64).min(speed)
+    }
+}
 
 pub struct Job {
     params: Params,
@@ -154,7 +179,7 @@ pub fn start(id: i64, params: Params, file: File) {
         alive: Mutex::new(Instant::now()),
         stop: AtomicBool::new(false),
         wake: Notify::new(),
-        meter: Mutex::new(Meter { samples: vec![], normal: 0, boosted: 0 }),
+        meter: Mutex::new(Meter { samples: vec![], lanes: vec![], normal: 0, boosted: 0 }),
         params,
     });
     if let Some(old) = JOBS.lock().unwrap().insert(id, job.clone()) { old.halt() }
@@ -209,11 +234,13 @@ impl Job {
         let m = self.meter.lock().unwrap();
         let phase = *self.phase.lock().unwrap();
         let live = matches!(phase, Phase::Measuring | Phase::Running);
+        let speed = if live { rate(&m.samples) } else { 0 };
         Status {
             phase,
             total: self.known_total(),
             done: self.done(),
-            speed: if live { rate(&m.samples) } else { 0 },
+            speed,
+            base: m.base(speed),
             normal: m.normal,
             boosted: m.boosted,
             connections: if live { self.active.load(Relaxed) } else { 0 },
@@ -308,7 +335,7 @@ impl Job {
                     self.total.store(total, Relaxed);
                     self.resumable.store(true, Relaxed);
                     *self.validator.lock().unwrap() = validator(&r);
-                    *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: total, busy: true }];
+                    *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: total, busy: true, got: 0 }];
                     let _ = self.file.set_len(total);
                 } else {
                     self.segments.lock().unwrap()[index].busy = true;
@@ -320,14 +347,14 @@ impl Job {
                 self.forget();
                 let len = r.content_length();
                 self.total.store(len.unwrap_or(u64::MAX), Relaxed);
-                *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: len.unwrap_or(u64::MAX), busy: true }];
+                *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: len.unwrap_or(u64::MAX), busy: true, got: 0 }];
                 let _ = self.file.set_len(0);
                 Ok((r, 0))
             }
             // An empty file has no byte 0 to ask for.
             StatusCode::RANGE_NOT_SATISFIABLE if from == 0 && r.headers().get(h::CONTENT_RANGE).is_some_and(|v| v == "bytes */0") => {
                 self.total.store(0, Relaxed);
-                *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: 0, busy: true }];
+                *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: 0, busy: true, got: 0 }];
                 Ok((r, 0))
             }
             s if s.is_server_error() || s == StatusCode::TOO_MANY_REQUESTS => Err(Fail::Retry(format!("server answered {s}"))),
@@ -454,7 +481,7 @@ impl Job {
         let end = segs[i].end;
         let mid = end - left / 2;
         segs[i].end = mid;
-        segs.push(Segment { start: mid, pos: mid, end, busy: true });
+        segs.push(Segment { start: mid, pos: mid, end, busy: true, got: 0 });
         Some(segs.len() - 1)
     }
 
@@ -540,6 +567,7 @@ impl Job {
             let (ended, err) = match chunk {
                 Ok(Some(c)) => {
                     self.received.fetch_add(c.len() as u64, Relaxed);
+                    self.segments.lock().unwrap()[index].got += c.len() as u64;
                     *self.alive.lock().unwrap() = Instant::now();
                     buf.extend_from_slice(&c);
                     (false, None)
@@ -588,9 +616,11 @@ impl Job {
         let mut ticks = 0u32;
         for tick in 1u32.. {
             {
+                let lanes = self.segments.lock().unwrap().iter().map(|s| s.got).collect();
                 let mut m = self.meter.lock().unwrap();
                 m.samples.push((Instant::now(), self.received.load(Relaxed)));
-                if m.samples.len() > WINDOW + 1 { m.samples.remove(0); }
+                m.lanes.push(lanes);
+                if m.samples.len() > WINDOW + 1 { m.samples.remove(0); m.lanes.remove(0); }
                 // Only samples taken entirely with several connections count,
                 // and at least a second of them.
                 if *self.phase.lock().unwrap() == Phase::Running && self.active.load(Relaxed) > 1 {
@@ -636,6 +666,15 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_line_gives_the_booster_no_credit() {
+        let t = Instant::now();
+        let m = Meter { samples: vec![(t, 0), (t + Duration::from_secs(1), 400)], lanes: vec![vec![0; 4], vec![100; 4]], normal: 390, boosted: 400 };
+        assert_eq!(m.base(400), 390);
+        // Each connection is held to 100, so three quarters are extra.
+        assert_eq!(Meter { normal: 100, ..m }.base(400), 100);
+    }
 
     #[test]
     fn ranges() {

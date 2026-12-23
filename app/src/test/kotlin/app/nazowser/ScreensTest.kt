@@ -22,8 +22,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import app.nazowser.core.Db
 import app.nazowser.core.Settings
+import app.nazowser.core.Stats
 import app.nazowser.core.TabStrip
 import app.nazowser.core.Theme
+import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.longClick
@@ -68,28 +70,12 @@ class ScreensTest {
     }
     private fun menu(item: String) { ui.onNodeWithContentDescription("Menu").performClick(); ui.onNodeWithText(item).performClick() }
 
-    /** A focused text field blinks for ever, so time must stand still around it. */
-    private fun frozen(block: () -> Unit) {
-        ui.mainClock.autoAdvance = false
-        fun settle() = repeat(5) { ui.mainClock.advanceTimeBy(200) }
-        settle(); block(); settle()
-        ui.mainClock.autoAdvance = true
-    }
-    private fun step() = repeat(5) { ui.mainClock.advanceTimeBy(200) }
+    // Dialogs with a text field never settle under Robolectric (a bare Material
+    // one does not either), so those are checked on an emulator.
 
     @Test fun home() {
         ui.onNodeWithText("YouTube").assertExists()
         shot("home")
-        val before = Db.dials.value.size
-        ui.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Google"))).performScrollToNode(hasText("Tambah"))
-        frozen {
-            ui.onNodeWithText("Tambah").performClick(); step()
-            shot("dial-dialog")
-            ui.onNodeWithText("Alamat").performTextInput("lowyat.net"); step()
-            ui.onNodeWithText("Simpan").performClick()
-        }
-        ui.waitUntil(5000) { Db.dials.value.size == before + 1 }
-        assertEquals("https://lowyat.net", Db.dials.value.last().url)
     }
 
     @Test fun settings() {
@@ -112,6 +98,30 @@ class ScreensTest {
         shot("bar-above")
     }
 
+    @Test fun stats() {
+        val today = java.time.LocalDate.now().toEpochDay()
+        val noise = Random(7)
+        Db.io.submit {
+            Db.db.delete("stats", null, null)
+            for (ago in 1L..80L) {
+                fun put(kind: String, name: String, n: Int) = Db.db.execSQL("INSERT INTO stats VALUES(?,?,?,?)", arrayOf<Any>(today - ago, kind, name, n))
+                put("type", "script", noise.nextInt(60, 240)); put("type", "image", noise.nextInt(20, 90)); put("type", "sub_frame", noise.nextInt(5, 40)); put("type", "xhr", noise.nextInt(10, 70))
+                listOf("doubleclick.net", "google-analytics.com", "facebook.net", "criteo.com", "taboola.com", "adnxs.com", "hotjar.com").forEachIndexed { i, h -> put("host", h, noise.nextInt(10, 100) / (i + 1)) }
+                put("saved", "", noise.nextInt(2_000_000, 24_000_000)); put("skip", "sponsor", noise.nextInt(0, 90)); put("skip", "intro", noise.nextInt(0, 20))
+            }
+        }.get()
+        Stats.blocked("script", "securepubads.g.doubleclick.net")
+        ui.onNodeWithText("iklan & penjejak disekat", substring = true).performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("doubleclick.net").fetchSemanticsNodes().isNotEmpty() }
+        shot("stats")
+        ui.onNodeWithText("30 hari").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("disekat · 30 hari lepas").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Masa video dilangkau", substring = true))
+        shot("stats-data")
+        assertEquals("ads.com.my", Stats.site("x.y.ads.com.my"))
+        assertEquals("doubleclick.net", Stats.site("a.b.doubleclick.net"))
+    }
+
     @Test fun dns() {
         fun own(name: String, wait: Long) = """{"id":"own:$name","name":"$name","kind":"udp","host":"127.0.0.1","ips":["127.0.0.1"],"port":${dnsServer(wait)}}"""
         Settings.update { copy(customDns = setOf(own("Perlahan", 120), own("Laju", 5), own("Sederhana", 50))) }
@@ -123,23 +133,19 @@ class ScreensTest {
         fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().positionInRoot.y
         assertTrue(top("Laju") < top("Sederhana") && top("Sederhana") < top("Perlahan"))
         ui.onNodeWithText("Guna yang paling laju: Laju").assertExists()
-        frozen {
-            ui.onNodeWithContentDescription("Tambah DNS sendiri").performClick(); step()
-            ui.onNodeWithText("Alamat").performTextInput("https://dns.contoh.com/dns-query"); step()
-            shot("dns-own")
-            ui.onNodeWithText("Guna").performClick()
-        }
-        assertEquals("own:https://dns.contoh.com/dns-query", Settings.now.dns)
     }
 
     @Test fun menuAndTabs() {
         ui.onNodeWithContentDescription("Menu").performClick()
         shot("menu")
         ui.onNodeWithText("Tab baru").performClick()
+        listOf("https://www.youtube.com/" to "Lagu Raya terbaik 2026 - YouTube", "https://ms.wikipedia.org/" to "Wikipedia Bahasa Melayu", "https://www.lowyat.net/" to "Lowyat.NET")
+            .forEach { (url, title) -> Tabs.list += Tab(1000L + Tabs.list.size, url, title) }
         ui.onNode(hasContentDescription("${Tabs.list.size} tab")).performClick()
         shot("tabs")
         ui.onAllNodesWithText("Laman utama").onFirst().performClick()
         ui.onNodeWithText("YouTube").assertExists()
+        ui.runOnIdle { Tabs.closeAll() }
     }
 
     @Test fun downloads() {
@@ -151,6 +157,8 @@ class ScreensTest {
         menu("Muat turun")
         runCatching { ui.waitUntil(20_000) { Downloads.list.value.any { it.active > 1 } } }.onFailure { throw AssertionError(Downloads.list.value.joinToString("\n"), it) }
         shot("downloads-running")
+        ui.waitUntil(20_000) { ui.onAllNodesWithText(" + ").fetchSemanticsNodes().isNotEmpty() || Downloads.list.value.any { it.extra > 0 } }
+        shot("downloads-boost")
         ui.waitUntil(40_000) { Downloads.list.value.size == 2 && Downloads.list.value.all { it.state == State.DONE } }
         shot("downloads-done")
         assertTrue(FakeMedia.files.values.all { it.readBytes().contentEquals(files.body) })

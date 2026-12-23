@@ -14,6 +14,7 @@ import android.util.Log
 import app.nazowser.App
 import app.nazowser.MainActivity
 import app.nazowser.R
+import app.nazowser.ui.speed
 import app.nazowser.web.Tabs
 
 /** Keeps downloads going while the browser is off screen. */
@@ -55,11 +56,13 @@ class DownloadService : Service() {
     private fun notification(): Notification {
         val busy = Downloads.list.value.filter { it.busy }
         val running = busy.filter { it.state == State.RUNNING }
-        val speed = Formatter.formatFileSize(this, running.sumOf { it.speed })
+        val more = running.sumOf { it.extra }
+        val base = running.sumOf { it.speed } - more
+        val speed = speed(base) + if (more > 0) " + ⚡ ${speed(more)}" else ""
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat).setOnlyAlertOnce(true).setOngoing(true)
             .setContentIntent(open())
             .setContentTitle(if (busy.size == 1) busy[0].name else "${busy.size} muat turun")
-            .setContentText(if (running.isEmpty() && busy.isNotEmpty()) "Menunggu sambungan internet" else "$speed/s · ${running.sumOf { it.active }} sambungan")
+            .setContentText(if (running.isEmpty() && busy.isNotEmpty()) "Menunggu sambungan internet" else speed)
         val total = running.sumOf { it.total }
         b.setProgress(1000, if (total > 0) (running.sumOf { it.done } * 1000 / total).toInt() else 0, total <= 0)
         b.addAction(

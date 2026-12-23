@@ -1,6 +1,5 @@
 package app.nazowser.web
 
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebChromeClient
@@ -9,6 +8,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What the page is playing. Times are in milliseconds. */
@@ -36,7 +36,6 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var blocked by mutableIntStateOf(0); private set
     var media by mutableStateOf<Media?>(null)
     var desktop by mutableStateOf(false)
-    var preview by mutableStateOf<Bitmap?>(null)
     var error by mutableStateOf<String?>(null)
     var fullscreen by mutableStateOf<View?>(null)
     var fullscreenDone: WebChromeClient.CustomViewCallback? = null
@@ -51,15 +50,18 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     @Volatile var popupOf: String? = null
 
     private val counter = AtomicInteger()
+    /** What was blocked on this page, and how often. */
+    val sites = ConcurrentHashMap<String, Int>()
     private val post = Runnable { blocked = counter.get() }
 
     /** Counts a blocked request; callable from any thread. */
-    fun count() {
+    fun count(site: String) {
         counter.incrementAndGet()
+        sites.merge(site, 1, Int::plus)
         Tabs.main.removeCallbacks(post)
         Tabs.main.postDelayed(post, 100)
     }
-    fun resetCount() { counter.set(0); post.run() }
+    fun resetCount() { counter.set(0); sites.clear(); post.run() }
 
     fun closePopup() = Tabs.main.post { Tabs.close(this, undo = false) }
 
@@ -82,7 +84,7 @@ class Tab(val id: Long, url: String = "", title: String = "") {
         if (canBack) view?.goBack() else { home = true; view?.onPause() }
         return true
     }
-    fun forward() { if (home && url.isNotEmpty()) { home = false; view?.onResume() } else view?.goForward() }
+    fun forward() { if (home && url.isNotEmpty()) { home = false; if (error == null) Tabs.whenReady { Tabs.wake(this).onResume() } } else view?.goForward() }
     fun goHome() { home = true }
 
     fun leaveFullscreen() {

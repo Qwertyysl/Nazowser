@@ -39,8 +39,8 @@ data class Prefs(
     val dynamicColor: Boolean = true,
     val accent: Int = 0,
     val darkPages: Boolean = false,
-    val barAtBottom: Boolean = true,
-    val tabStrip: TabStrip = TabStrip.TOP,
+    val barAtBottom: Boolean = false,
+    val tabStrip: TabStrip = TabStrip.HIDDEN,
     val dialSize: DialSize = DialSize.LARGE,
     val restoreTabs: Boolean = true,
 )

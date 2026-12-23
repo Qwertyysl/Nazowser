@@ -150,7 +150,7 @@ class PlaybackService : Service() {
         if (url.isEmpty()) return
         val cache = File(cacheDir, "images").path
         Tabs.work({
-            Native.fetchImage(url, "[]", cache)?.let { b ->
+            Native.fetchImage(url, "", "[]", cache)?.let { b ->
                 val head = 4 + ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(b, head, b.size - head, o)

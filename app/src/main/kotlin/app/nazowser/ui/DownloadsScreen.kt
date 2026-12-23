@@ -4,6 +4,7 @@ package app.nazowser.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -63,8 +64,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Settings
 import app.nazowser.download.Download
@@ -214,33 +219,38 @@ private fun Swipe(d: Download, enabled: Boolean, content: @Composable () -> Unit
 @Composable
 private fun SpeedCard(all: List<Download>) {
     val running = all.filter { it.state == State.RUNNING }
-    val shown = running.firstOrNull() ?: all.firstOrNull { it.boosted > 0 } ?: return
-    val measuring = running.isNotEmpty() && shown.measuring
-    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.primaryContainer) {
-        Column(Modifier.padding(20.dp)) {
+    val last = all.firstOrNull { it.boosted > 0 }
+    if (running.isEmpty() && last == null) return
+    val total = if (running.isEmpty()) maxOf(last!!.normal, last.boosted) else running.sumOf { it.speed }
+    val base = if (running.isEmpty()) last!!.normal else running.sumOf { it.speed - it.extra }
+    val c = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), c.primaryContainer) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Bolt, null, tint = MaterialTheme.colorScheme.primary)
-                Text(if (running.isEmpty()) "Muat turun terakhir" else if (measuring) "Mengukur kelajuan biasa…" else "Booster aktif", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.titleMedium)
-                if (shown.normal > 0 && shown.boosted > shown.normal) Text("%.1f×".format(shown.boosted.toDouble() / shown.normal), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                Text(if (running.isEmpty()) "Muat turun terakhir" else "Kelajuan", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Text("= ${speed(total)}", style = MaterialTheme.typography.labelLarge)
             }
-            if (running.isNotEmpty()) Text(speed(running.sumOf { it.speed }), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.displaySmallEmphasized)
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Meter("Biasa · 1 sambungan", shown.normal, shown.boosted, Modifier.weight(1f))
-                Meter("Booster · hingga ${shown.connections}", shown.boosted, shown.boosted, Modifier.weight(1f))
+            Speeds(base, total - base, MaterialTheme.typography.headlineMediumEmphasized, 26.dp, Modifier.padding(top = 4.dp, bottom = 10.dp))
+            val share by animateFloatAsState(if (total > 0) base.toFloat() / total else 1f, label = "share")
+            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                drawRect(if (total > 0) c.boost else c.onPrimaryContainer.copy(alpha = .15f))
+                if (total > 0) drawRect(c.primary, size = Size(size.width * share, size.height))
             }
         }
     }
 }
 
+/** "3 MB/s + ⚡ 9 MB/s": the connection's own speed, and what the booster adds. */
 @Composable
-private fun Meter(label: String, value: Long, most: Long, modifier: Modifier) = Column(modifier) {
-    Text(label, style = MaterialTheme.typography.labelMedium)
-    Text(speed(value), style = MaterialTheme.typography.titleMedium)
+private fun Speeds(base: Long, more: Long, style: TextStyle, bolt: Dp, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
-    Canvas(Modifier.fillMaxWidth().padding(top = 6.dp).height(8.dp)) {
-        val r = CornerRadius(size.height / 2)
-        drawRoundRect(c.onPrimaryContainer.copy(alpha = .15f), cornerRadius = r)
-        if (most > 0 && value > 0) drawRoundRect(c.primary, size = Size(size.width * (value.toFloat() / most).coerceIn(.03f, 1f), size.height), cornerRadius = r)
+    Row(modifier.semantics(mergeDescendants = true) { contentDescription = "Kelajuan asal ${speed(base)}, booster tambah ${speed(more)}" }, verticalAlignment = Alignment.CenterVertically) {
+        Text(speed(base), style = style, maxLines = 1)
+        if (more > 0) {
+            Text(" + ", style = style, color = c.boost)
+            Icon(Icons.Bolt, null, Modifier.size(bolt), tint = c.boost)
+            Text(speed(more), style = style, color = c.boost, maxLines = 1)
+        }
     }
 }
 
@@ -290,8 +300,8 @@ private fun Item(d: Download, selected: Boolean, onClick: () -> Unit, onLongClic
                 else if (d.state == State.RUNNING && d.total <= 0) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
                 else LinearWavyProgressIndicator({ d.fraction }, Modifier.fillMaxWidth().padding(end = 12.dp), amplitude = { if (d.state == State.RUNNING) 1f else 0f })
                 if (d.state == State.RUNNING) Row(Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp)) {
-                    Text("Biasa ${speed(d.normal)}  →  Booster ${speed(d.boosted)}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = c.primary)
-                    Text("${d.active}/${d.connections}" + if (d.retries > 0) " · ${d.retries}× cuba semula" else "", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
+                    Speeds(d.speed - d.extra, d.extra, MaterialTheme.typography.labelLarge, 16.dp, Modifier.weight(1f))
+                    if (d.retries > 0) Text("${d.retries}× cuba semula", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -302,7 +312,7 @@ private fun status(d: Download): String {
     val amount = if (d.total > 0) "${size(d.done)} / ${size(d.total)}" else size(d.done)
     return when (d.state) {
         State.QUEUED -> "Dalam giliran"
-        State.RUNNING -> if (d.done == 0L && d.speed == 0L) "Menyambung…" else listOfNotNull("${speed(d.speed)} · $amount", d.secondsLeft?.let { "lagi " + duration(it) }).joinToString(" · ")
+        State.RUNNING -> if (d.done == 0L && d.speed == 0L) "Menyambung…" else listOfNotNull(amount, d.secondsLeft?.let { "lagi " + duration(it) }).joinToString(" · ")
         State.PAUSED -> "Dijeda · $amount"
         State.WAITING -> "Menunggu sambungan, akan cuba semula · $amount"
         State.DONE -> "${size(d.total)} · ${ago(d.time)}"

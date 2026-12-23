@@ -89,7 +89,7 @@ private val palette = listOf(0xFFE53935, 0xFFF4511E, 0xFFFB8C00, 0xFF43A047, 0xF
 fun dialColor(url: String) = palette[Math.floorMod(hostOf(url).hashCode(), palette.size)]
 
 @Composable
-fun Home(p: Prefs, onSearch: () -> Unit, onOpen: (String) -> Unit) {
+fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -> Unit) {
     val dials by Db.dials.collectAsState()
     val blocked by Blocker.total.collectAsState()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -161,9 +161,12 @@ fun Home(p: Prefs, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).height(40.dp).clip(CircleShape).clickable(onClickLabel = "Lihat statistik", onClick = onStats).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Shield, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("${number(blocked)} iklan & penjejak disekat", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${number(blocked)} iklan & penjejak disekat", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Chart, null, Modifier.padding(start = 8.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
                     if (editing) FilledTonalButton({ editing = false }) { Text("Siap") }
                     else TextButton({ editing = true }) { Text("Ubah") }
                 }
@@ -179,7 +182,7 @@ fun Home(p: Prefs, onSearch: () -> Unit, onOpen: (String) -> Unit) {
                     scaleX = scale; scaleY = scale
                 },
                 onRemove = { Db.removeDial(d.id) }, onClick = { if (editing) dialog = d else onOpen(d.url) },
-            ) { DialIcon(d, p.dialSize.dp) }
+            ) { SiteIcon(d.url, d.title, p.dialSize.dp, if (d.color != 0) d.color else dialColor(d.url)) }
         }
         item("add") {
             Tile(p.dialSize.dp, "Tambah", false, onRemove = {}, onClick = { dialog = Dial(0, "", "", 0) }) {
@@ -216,30 +219,31 @@ private fun Tile(dp: Int, label: String, editing: Boolean, modifier: Modifier = 
     }
 }
 
-private val iconCache = HashMap<String, Bitmap?>()
+private val iconCache = object : LinkedHashMap<String, Bitmap?>(16, .75f, true) {
+    override fun removeEldestEntry(eldest: Map.Entry<String, Bitmap?>) = size > 48
+}
 
 /** The site's own icon when it has a good one, else its initial. */
 @Composable
-private fun DialIcon(d: Dial, dp: Int) {
-    val host = hostOf(d.url)
+fun SiteIcon(url: String, title: String, dp: Int, color: Int = dialColor(url)) {
+    val host = hostOf(url)
     val icon by produceState(iconCache[host], host) {
         if (host.isNotEmpty() && host !in iconCache) { value = withContext(Dispatchers.IO) { siteIcon(host) }; iconCache[host] = value }
     }
-    val color = Color(if (d.color != 0) d.color else dialColor(d.url))
     val bitmap = icon
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(28)).background(if (bitmap != null) MaterialTheme.colorScheme.surfaceContainerHigh else color),
+        Modifier.size(dp.dp).clip(RoundedCornerShape(28)).background(if (bitmap != null) MaterialTheme.colorScheme.surfaceContainerHigh else Color(color)),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(.68f).clip(RoundedCornerShape(22)), contentScale = ContentScale.Fit)
-        else Text(d.title.trim().take(1).uppercase(), color = Color.White, fontSize = (dp * .46f).sp, fontWeight = FontWeight.Bold)
+        if (bitmap != null) Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(if (dp < 40) 1f else .68f).clip(RoundedCornerShape(22)), contentScale = ContentScale.Fit)
+        else Text(title.trim().take(1).uppercase(), color = Color.White, fontSize = (dp * .46f).sp, fontWeight = FontWeight.Bold)
     }
 }
 
 private fun siteIcon(host: String): Bitmap? {
     val cache = File(App.it.cacheDir, "images").path
     for (path in listOf("apple-touch-icon.png", "favicon.ico")) {
-        val b = Native.fetchImage("https://$host/$path", "[]", cache) ?: continue
+        val b = Native.fetchImage("https://$host/$path", "", "[]", cache) ?: continue
         val head = 4 + ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int
         val icon = BitmapFactory.decodeByteArray(b, head, b.size - head) ?: continue
         if (icon.width >= 32) return if (icon.width > 192) Bitmap.createScaledBitmap(icon, 192, 192 * icon.height / icon.width, true) else icon

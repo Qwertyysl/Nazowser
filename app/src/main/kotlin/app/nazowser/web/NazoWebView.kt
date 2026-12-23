@@ -36,7 +36,9 @@ import app.nazowser.core.Db
 import app.nazowser.core.Native
 import app.nazowser.core.Saver
 import app.nazowser.core.Settings
+import app.nazowser.core.Stats
 import app.nazowser.download.Downloads
+import app.nazowser.media.PlaybackService
 import org.json.JSONObject
 
 private fun has(feature: String) = WebViewFeature.isFeatureSupported(feature)
@@ -264,7 +266,7 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
                     if (list != null) answer(JSONObject().put("t", "segments").put("id", id).put("list", org.json.JSONArray(list)))
                 }
             }
-            "skipped" -> Prompts.skipped.value = Prompts.Skipped(m.optString("category").take(20), m.optInt("seconds"), SystemClock.elapsedRealtime())
+            "skipped" -> { Stats.add(Stats.SKIP, m.optString("category").take(20), m.optLong("seconds").coerceIn(0, 7200)); Prompts.skipped.value = Prompts.Skipped(m.optString("category").take(20), m.optInt("seconds"), SystemClock.elapsedRealtime()) }
             "media" -> {
                 media = reply
                 Tabs.onMedia(tab, Media(
@@ -327,14 +329,30 @@ private class Client(private val tab: Tab) : WebViewClient() {
         if (request.isForMainFrame) { tab.error = error.description.toString(); tab.loading = false }
     }
 
-    /** The page's process crashed or was killed for memory; keep the browser. */
+    /**
+     * The page's process crashed or was killed for memory; keep the browser.
+     * A page that takes it down again soon after waits for the user, or it
+     * would go round for ever on the battery.
+     */
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        val dead = Tabs.list.filter { it.view != null }
-        dead.forEach { t -> t.view?.dispose(); t.view = null; t.media = null; t.loading = false; t.fullscreen = null }
-        if (Tabs.visible) Tabs.current.let { if (!it.home) Tabs.wake(it) }
+        Tabs.list.filter { it.view != null }.forEach { t ->
+            t.leaveFullscreen()
+            t.view?.dispose()
+            t.view = null; t.media = null; t.loading = false; t.canBack = false; t.canForward = false
+        }
+        PlaybackService.sync()
+        val now = SystemClock.elapsedRealtime()
+        val again = now - lastCrash < 120_000
+        lastCrash = now
+        val t = Tabs.current
+        if (t.home || !Tabs.visible) return true
+        if (again) t.error = "Laman ini terhenti beberapa kali." else Tabs.wake(t)
         return true
     }
 }
+
+/** When pages last lost their process. */
+private var lastCrash = Long.MIN_VALUE / 2
 
 private class Chrome(private val tab: Tab) : WebChromeClient() {
     override fun onProgressChanged(view: WebView, p: Int) { tab.progress = p / 100f; if (p >= 100) tab.loading = false }
@@ -344,7 +362,7 @@ private class Chrome(private val tab: Tab) : WebChromeClient() {
     }
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, result: Message): Boolean {
-        if (!isUserGesture) { tab.count(); return false }
+        if (!isUserGesture) { Blocker.count(tab, "popup", tab.url); return false }
         val child = Tabs.popup(tab.url)
         (result.obj as WebView.WebViewTransport).webView = child.view
         result.sendToTarget()

@@ -72,7 +72,7 @@ import app.nazowser.web.scriptsSupported
 import java.io.File
 
 @Composable
-fun SettingsScreen(p: Prefs, onBack: () -> Unit, onDns: () -> Unit) {
+fun SettingsScreen(p: Prefs, onBack: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     var clearing by remember { mutableStateOf(false) }
     val roles = remember { context.getSystemService(RoleManager::class.java) }
@@ -110,7 +110,7 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, onDns: () -> Unit) {
                     Toggle("Gelapkan laman web", "Laman tanpa tema gelap sendiri akan digelapkan bila tema gelap", p.darkPages) { Settings.update { copy(darkPages = it) } }
                 }
             }
-            item { BlockSection(p) }
+            item { BlockSection(p) { go(Screen.STATS) } }
             item {
                 Section("Video", Icons.Play) {
                     Toggle("Main di latar", "Audio terus main bila browser ditutup dari senarai app", p.background) { Settings.update { copy(background = it) } }
@@ -129,7 +129,8 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, onDns: () -> Unit) {
                         Saver.OFF -> "Gambar dan video dimuat penuh."
                         else -> "Gambar dihadkan ${p.saver.imageWidth}px lebar jika pelayan gambar menyokongnya, video YouTube automatik hingga ${p.saver.videoHeight}p."
                     })
-                    Link("DNS", Net.find(p)?.name ?: "DNS sistem", onDns)
+                    Link("DNS", Net.find(p)?.name ?: "DNS sistem") { go(Screen.DNS) }
+                    Link("Data dijimatkan", "Lihat graf") { go(Screen.STATS) }
                 }
             }
             item {
@@ -169,13 +170,14 @@ val skipNames = listOf(
 )
 
 @Composable
-private fun BlockSection(p: Prefs) {
+private fun BlockSection(p: Prefs, onStats: () -> Unit) {
     val total by Blocker.total.collectAsState()
     val updating by Blocker.updating.collectAsState()
     val updated by Blocker.updated.collectAsState()
     var open by remember { mutableStateOf(false) }
     Section("Sekatan iklan", Icons.Shield) {
         Toggle("Sekat iklan dan penjejak", "${number(total)} disekat setakat ini", p.blocking) { Settings.update { copy(blocking = it) } }
+        Link("Statistik", "Apa dan berapa banyak yang disekat, dengan graf", onStats)
         if (p.allowed.isNotEmpty()) p.allowed.sorted().forEach { host ->
             Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Dibenarkan: $host", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)

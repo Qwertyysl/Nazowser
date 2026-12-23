@@ -23,9 +23,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -48,37 +50,43 @@ import app.nazowser.web.hostOf
 fun TabsScreen(onBack: () -> Unit) {
     val state = rememberLazyGridState((Tabs.list.indexOf(Tabs.current)).coerceAtLeast(0))
     Scaffold(
-        topBar = { Bar("${Tabs.list.size} tab", onBack) { Action(Icons.Delete, "Tutup semua") { Tabs.closeAll(); onBack() } } },
-        floatingActionButton = { ExtendedFloatingActionButton(onClick = { Tabs.open(); onBack() }, icon = { Icon(Icons.Add, null) }, text = { Text("Tab baru") }) },
+        topBar = {
+            Bar("${Tabs.list.size} tab", onBack) {
+                Action(Icons.Delete, "Tutup semua") { Tabs.closeAll(); onBack() }
+                Action(Icons.Add, "Tab baru") { Tabs.open(); onBack() }
+            }
+        },
     ) { inner ->
         LazyVerticalGrid(
-            GridCells.Adaptive(160.dp), Modifier.padding(inner).fillMaxSize(), state, PaddingValues(16.dp, 4.dp, 16.dp, 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            GridCells.Adaptive(300.dp), Modifier.padding(inner).fillMaxSize(), state, PaddingValues(12.dp, 0.dp, 12.dp, 24.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(Tabs.list, key = { it.id }) { t -> Card(t, Modifier.animateItem()) { Tabs.select(t); onBack() } }
+            items(Tabs.list, key = { it.id }) { t -> TabRow(t, Modifier.animateItem()) { Tabs.select(t); onBack() } }
         }
     }
 }
 
 @Composable
-private fun Card(t: Tab, modifier: Modifier, onClick: () -> Unit) {
+private fun Mark(t: Tab, dp: Int) {
+    if (t.media?.playing == true) Icon(Icons.Play, "Sedang main", Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.primary)
+    else if (t.home) Icon(Icons.Home, null, Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    else SiteIcon(t.url, hostOf(t.url).removePrefix("www."), dp)
+}
+
+@Composable
+private fun TabRow(t: Tab, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val here = t == Tabs.current
-    Column(
-        modifier.clip(RoundedCornerShape(24.dp)).background(if (here) c.primaryContainer else c.surfaceContainerHigh)
-            .then(if (here) Modifier.border(2.dp, c.primary, RoundedCornerShape(24.dp)) else Modifier).clickable(onClick = onClick),
+    Row(
+        modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).background(if (t == Tabs.current) c.secondaryContainer else c.surface)
+            .clickable(onClick = onClick).padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (t.media?.playing == true) Icon(Icons.Play, "Sedang main", Modifier.size(16.dp), tint = c.primary)
-            Text(t.shownTitle, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-            Action(Icons.Close, "Tutup ${t.shownTitle}") { Tabs.close(t) }
+        Mark(t, 24)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(t.shownTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            if (!t.home) Text(hostOf(t.url).removePrefix("www."), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
         }
-        Box(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).fillMaxWidth().aspectRatio(.8f).clip(RoundedCornerShape(16.dp)).background(c.surface), contentAlignment = Alignment.Center) {
-            val picture = t.preview
-            if (t.home) Icon(Icons.Home, null, Modifier.size(40.dp), tint = c.outline)
-            else if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
-            else Text(hostOf(t.url), Modifier.padding(12.dp), color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
+        IconButton({ Tabs.close(t) }) { Icon(Icons.Close, "Tutup ${t.shownTitle}", Modifier.size(18.dp), tint = c.onSurfaceVariant) }
     }
 }
 
@@ -89,23 +97,24 @@ fun Strip() {
     val at = Tabs.list.indexOf(Tabs.current)
     LaunchedEffect(at, Tabs.list.size) { if (at >= 0) state.animateScrollToItem(at) }
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f), state, PaddingValues(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f), state, PaddingValues(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             items(Tabs.list, key = { it.id }) { t ->
                 val here = t == Tabs.current
                 Row(
-                    Modifier.animateItem().height(38.dp).widthIn(min = 96.dp, max = 180.dp).clip(RoundedCornerShape(if (here) 19.dp else 12.dp))
-                        .background(if (here) c.secondaryContainer else c.surfaceContainer).clickable { Tabs.select(t) }.padding(start = 12.dp),
+                    Modifier.animateItem().height(32.dp).widthIn(max = if (here) 160.dp else 112.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (here) c.secondaryContainer else c.surface).clickable { Tabs.select(t) }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (t.media?.playing == true) Icon(Icons.Play, "Sedang main", Modifier.size(14.dp), tint = c.primary)
-                    Text(t.shownTitle, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                    Box(
-                        Modifier.size(38.dp).clickable { Tabs.close(t) }.semantics { contentDescription = "Tutup ${t.shownTitle}" }, contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Close, null, Modifier.size(16.dp)) }
+                    Mark(t, 16)
+                    Text(t.shownTitle, Modifier.weight(1f, fill = false).padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    // Only here, so that choosing a tab never closes it.
+                    if (here) Box(
+                        Modifier.padding(start = 2.dp).size(32.dp).clip(CircleShape).clickable { Tabs.close(t) }.semantics { contentDescription = "Tutup ${t.shownTitle}" }, contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Close, null, Modifier.size(14.dp)) }
                 }
             }
         }
-        Action(Icons.Add, "Tab baru") { Tabs.open() }
+        IconButton({ Tabs.open() }, Modifier.size(40.dp, 36.dp)) { Icon(Icons.Add, "Tab baru", Modifier.size(20.dp)) }
     }
 }

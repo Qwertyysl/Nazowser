@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,7 +21,17 @@ import java.util.Locale
 
 fun size(bytes: Long): String = Formatter.formatFileSize(App.it, bytes)
 fun speed(perSecond: Long) = if (perSecond > 0) size(perSecond) + "/s" else "–"
-fun ago(time: Long): String = DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+fun ago(time: Long, now: Long = System.currentTimeMillis()): String {
+    val minutes = (now - time) / 60_000
+    return when {
+        minutes < 1 -> "baru sahaja"
+        minutes < 60 -> "$minutes minit lalu"
+        minutes < 24 * 60 -> "${minutes / 60} jam lalu"
+        minutes < 48 * 60 -> "semalam"
+        minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)} hari lalu"
+        else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(time))
+    }
+}
 fun number(n: Long): String = String.format(Locale.getDefault(), "%,d", n)
 fun duration(s: Long): String = when {
     s >= 3600 -> "${s / 3600}j ${s % 3600 / 60}m"

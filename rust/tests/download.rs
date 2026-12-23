@@ -24,6 +24,8 @@ struct Server {
     etag: &'static str,
     /// Non-zero: hang up on everyone.
     outage: Arc<AtomicUsize>,
+    /// Extra milliseconds for every 16 KB.
+    brake: Arc<AtomicUsize>,
     open: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
 }
@@ -34,7 +36,7 @@ impl Server {
         let data = (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect();
         Server {
             data: Arc::new(data), ranges: true, throttle: None, max_connections: 64, drop_after: None,
-            send_length: true, etag: "\"v1\"", outage: Arc::default(), open: Arc::default(), peak: Arc::default(),
+            send_length: true, etag: "\"v1\"", outage: Arc::default(), brake: Arc::default(), open: Arc::default(), peak: Arc::default(),
         }
     }
 
@@ -81,10 +83,13 @@ impl Server {
             h += &format!("ETag: {}\r\n", self.etag);
             if self.send_length { h += &format!("Content-Length: {}\r\n\r\n", to - from) } else { h += "Connection: close\r\n\r\n" }
             c.write_all(h.as_bytes()).await?;
-            let start = Instant::now();
+            let mut start = Instant::now();
             for (i, chunk) in self.data[from..to].chunks(16 * 1024).enumerate() {
+                let brake = Duration::from_millis(self.brake.load(SeqCst) as u64);
+                if !brake.is_zero() { sleep(brake).await; start += brake }
                 if self.outage.load(SeqCst) != 0 { return Ok(()) }
                 if self.drop_after.is_some_and(|d| i * 16 * 1024 >= d) { return Ok(()) }
+
                 c.write_all(chunk).await?;
                 if let Some(rate) = self.throttle {
                     let due = Duration::from_secs_f64(((i + 1) * 16 * 1024) as f64 / rate as f64);
@@ -154,6 +159,25 @@ async fn sixteen_connections_beat_one() {
     // ...and sixteen of them must get close to sixteen times that.
     assert!(end.boosted > 24 * MB as u64, "boosted {}", end.boosted);
     assert!(!c.state.exists());
+}
+
+/// The speed shown for one connection follows the network as it changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn base_speed_is_live() {
+    let s = Server { throttle: Some(MB), ..Server::new(64 * MB) };
+    let c = Case::new();
+    c.begin(&s.start().await, 4);
+    let first = c.until(|s| s.phase == Phase::Measuring && s.speed > 0).await;
+    assert_eq!(first.base, first.speed, "nothing to add yet");
+    c.until(|s| s.connections == 4).await;
+    sleep(Duration::from_millis(3000)).await;
+    let fast = download::status(c.id).unwrap();
+    assert!(fast.speed as f64 > 3.0 * fast.base as f64, "{} of {}", fast.base, fast.speed);
+    s.brake.store(48, SeqCst);
+    sleep(Duration::from_millis(3000)).await;
+    let slow = download::status(c.id).unwrap();
+    assert!(slow.base * 2 < fast.base, "{} then {}", fast.base, slow.base);
+    assert!(slow.speed > slow.base);
 }
 
 #[tokio::test(flavor = "multi_thread")]

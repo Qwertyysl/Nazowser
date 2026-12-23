@@ -18,6 +18,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -63,6 +64,9 @@ private fun ColorScheme.black() = copy(
 
 @Composable
 fun Prefs.isDark() = when (theme) { Theme.SYSTEM -> isSystemInDarkTheme(); Theme.LIGHT -> false; else -> true }
+
+/** What the booster adds, orange like the ring in the logo. */
+val ColorScheme.boost get() = if (surface.luminance() < .5f) Color(0xFFFFA94D) else Color(0xFFC24E00)
 
 @Composable
 fun NazoTheme(p: Prefs, content: @Composable () -> Unit) {

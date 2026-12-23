@@ -9,6 +9,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
     time::{Duration, SystemTime},
 };
 
@@ -112,12 +113,22 @@ fn google(url: &str, max: u32) -> Option<String> {
     Some(format!("{base}={scaled}"))
 }
 
+const SAMPLE: u64 = 6;
+static FETCHED: AtomicU64 = AtomicU64::new(0);
+static SAVED: AtomicU64 = AtomicU64::new(0);
+
+/// Estimated bytes saved since the last call.
+pub fn take_saved() -> u64 { SAVED.swap(0, Relaxed) }
+
 #[derive(Serialize)]
 pub struct ImageHead { pub mime: String, pub headers: Vec<(String, String)> }
 
 /// Returns `(head, body)` of the smaller image. Any error means "let WebView
 /// load the original instead".
-pub async fn fetch(url: &str, headers: &[(String, String)], cache: &Path) -> io::Result<(Vec<u8>, Vec<u8>)> {
+///
+/// `original` is what the page asked for, if `url` replaces it. Its size is
+/// only known to its server, so one in [`SAMPLE`] is asked for.
+pub async fn fetch(url: &str, original: Option<&str>, headers: &[(String, String)], cache: &Path) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let key: String = Sha256::digest(url.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
     let file = cache.join(key);
     if let Some(hit) = read_cached(&file) { return Ok(hit) }
@@ -138,6 +149,16 @@ pub async fn fetch(url: &str, headers: &[(String, String)], cache: &Path) -> io:
     })?;
     let body = r.bytes().await.map_err(io::Error::other)?.to_vec();
     if store { let _ = write_cached(&file, &head, &body); }
+    if let Some(original) = original && FETCHED.fetch_add(1, Relaxed) % SAMPLE == SAMPLE - 1 {
+        let mut ask = net::http().head(original).timeout(Duration::from_secs(8));
+        for (k, v) in headers { ask = ask.header(k, v) }
+        let small = body.len() as u64;
+        net::rt().spawn(async move {
+            let Ok(r) = ask.send().await else { return };
+            let size = r.headers().get(h::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+            if r.status().is_success() && let Some(size) = size { SAVED.fetch_add(size.saturating_sub(small) * SAMPLE, Relaxed); }
+        });
+    }
     Ok((head, body))
 }
 

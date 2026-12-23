@@ -29,6 +29,8 @@ object Native {
 
     @JvmStatic external fun sponsorSegments(video: String, categories: String): String?
     @JvmStatic external fun shrinkImage(url: String, max: Int): String?
-    @JvmStatic external fun fetchImage(url: String, headers: String, cache: String): ByteArray?
+    @JvmStatic external fun fetchImage(url: String, original: String, headers: String, cache: String): ByteArray?
+    /** Bytes that smaller images saved since the last call, estimated. */
+    @JvmStatic external fun takeSaved(): Long
     @JvmStatic external fun trimCache(cache: String)
 }

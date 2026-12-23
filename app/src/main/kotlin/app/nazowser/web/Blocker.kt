@@ -9,27 +9,28 @@ import app.nazowser.core.Native
 import app.nazowser.core.Net
 import app.nazowser.core.Saver
 import app.nazowser.core.Settings
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONArray
-import org.json.JSONObject
+import app.nazowser.core.Stats
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class FilterList(val id: String, val name: String, val url: String)
 
@@ -95,12 +96,17 @@ object Blocker {
     /** Is blocking on for this page? */
     fun active(page: String?) = Settings.now.run { blocking && hostOf(page) !in allowed }
 
-    private fun count(tab: Tab?) {
-        tab?.count()
+    /** `type` as in [Stats.TYPE]. */
+    fun count(tab: Tab?, type: String, url: String) {
+        val host = hostOf(url)
+        tab?.count(Stats.site(host))
+        Stats.blocked(type, host)
         total.value += 1
         if (unsaved.incrementAndGet() >= 50) flush()
     }
+    fun resetTotal() { total.value = 0; unsaved.set(0); Settings.update { copy(blockedTotal = 0) } }
     fun flush() {
+        Stats.flush()
         if (unsaved.getAndSet(0) > 0) Settings.update { copy(blockedTotal = total.value) }
     }
 
@@ -118,7 +124,7 @@ object Blocker {
             val kind = kindOf(r)
             val verdict = Native.check(url, source, kind ?: "script") ?: if (kind == null) Native.check(url, source, "xhr") else null
             if (verdict != null) {
-                count(tab)
+                count(tab, kind ?: "other", url)
                 return if (verdict.isEmpty()) blocked() else replacement(verdict)
             }
         }
@@ -134,7 +140,7 @@ object Blocker {
             // A pop-up is judged like a frame of the page that opened it.
             (opener != null && active(opener) && Native.check(url, opener, "sub_frame") != null)
         if (!bad) return null
-        count(tab)
+        count(tab, if (opener != null) "popup" else "document", url)
         if (opener != null) { tab.closePopup(); return blocked() }
         val html = BLOCKED_PAGE.replace("%s", hostOf(url).replace("<", ""))
         return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray()))
@@ -190,7 +196,7 @@ object Blocker {
     private fun smaller(url: String, headers: Map<String, String>, saver: Saver): WebResourceResponse? {
         val small = Native.shrinkImage(url, saver.imageWidth) ?: return null
         val wanted = headers.entries.filter { it.key.lowercase() in setOf("accept", "referer", "origin", "user-agent") }
-        val answer = Native.fetchImage(small, JSONArray(wanted.map { JSONArray(listOf(it.key, it.value)) }).toString(), images) ?: return null
+        val answer = Native.fetchImage(small, url, JSONArray(wanted.map { JSONArray(listOf(it.key, it.value)) }).toString(), images) ?: return null
         if (answer.size < 4) return null
         val head = ByteBuffer.wrap(answer).order(ByteOrder.LITTLE_ENDIAN).int
         val json = JSONObject(String(answer, 4, head))

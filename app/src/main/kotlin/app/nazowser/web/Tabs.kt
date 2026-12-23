@@ -4,8 +4,6 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.MutableContextWrapper
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -107,7 +105,6 @@ object Tabs {
     fun select(tab: Tab) {
         val old = current
         if (old != tab) {
-            capture(old)
             if (old.media?.playing != true) old.view?.onPause()
             if (old.fullscreen != null) old.leaveFullscreen()
         }
@@ -186,17 +183,6 @@ object Tabs {
     fun trim(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) limit(1)
         else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) limit(2)
-    }
-
-    /** Keeps a small picture of the page for the tab overview. */
-    fun capture(tab: Tab) {
-        val v = tab.view ?: return
-        if (tab.home || v.width == 0 || v.height == 0) return
-        val w = 320
-        val scale = w / v.width.toFloat()
-        val bitmap = Bitmap.createBitmap(w, (minOf(v.height, v.width * 5 / 4) * scale).toInt().coerceAtLeast(1), Bitmap.Config.RGB_565)
-        Canvas(bitmap).run { scale(scale, scale); translate(-v.scrollX.toFloat(), -v.scrollY.toFloat()); v.draw(this) }
-        tab.preview = bitmap
     }
 
     // ---- Activity -------------------------------------------------------

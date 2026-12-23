@@ -39,10 +39,14 @@ data class Download(
     val id: Long, val url: String, val name: String, val mime: String, val file: String, val headers: String, val connections: Int,
     val total: Long, val done: Long, val normal: Long, val boosted: Long, val state: State, val error: String?, val time: Long,
     // Live only
-    val speed: Long = 0, val measuring: Boolean = false, val active: Int = 0, val retries: Int = 0, val resumable: Boolean = true,
+    val speed: Long = 0,
+    /** The part of `speed` one connection would give alone; the booster adds the rest. */
+    val base: Long = 0, val active: Int = 0, val retries: Int = 0, val resumable: Boolean = true,
     /** `[start, position, end]` of each part. */
     val segments: List<LongArray> = emptyList(),
 ) {
+    /** What the booster adds; differences too small to mean anything count as none. */
+    val extra get() = (speed - base).takeIf { it * 20 > speed } ?: 0
     val busy get() = state == State.RUNNING || state == State.QUEUED || state == State.WAITING
     val fraction get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
     val secondsLeft get() = if (speed > 0 && total > 0) (total - done) / speed else null
@@ -195,9 +199,9 @@ object Downloads {
         val done = s.getLong("done")
         if (done > d.done) attempts.remove(d.id)
         val live = d.copy(
-            total = s.optLong("total", 0), done = done, speed = s.getLong("speed"),
+            total = s.optLong("total", 0), done = done, speed = s.getLong("speed"), base = s.getLong("base"),
             normal = s.getLong("normal").takeIf { it > 0 } ?: d.normal, boosted = maxOf(d.boosted, s.getLong("boosted")),
-            active = s.getInt("connections"), retries = s.getInt("retries"), resumable = s.getBoolean("resumable"), measuring = s.getString("phase") == "measuring",
+            active = s.getInt("connections"), retries = s.getInt("retries"), resumable = s.getBoolean("resumable"),
             segments = List(segments.length()) { i -> segments.getJSONArray(i).let { longArrayOf(it.getLong(0), it.getLong(1), it.getLong(2)) } },
         )
         val error = if (s.isNull("error")) null else s.getString("error")
