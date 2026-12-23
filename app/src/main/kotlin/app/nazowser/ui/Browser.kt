@@ -310,6 +310,7 @@ private fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: ()
         }
         item(Icons.Star, "Penanda") { go(Screen.BOOKMARKS) }
         item(Icons.History, "Sejarah") { go(Screen.HISTORY) }
+        item(Icons.Chart, "Statistik") { go(Screen.STATS) }
         item(Icons.Search, "Cari dalam laman", web, run = onFind)
         item(Icons.Desktop, "Laman desktop", web, trailing = if (tab.desktop) "Hidup" else null, run = tab::toggleDesktop)
         item(Icons.Settings, "Tetapan") { go(Screen.SETTINGS) }
@@ -390,7 +391,7 @@ private fun Questions() {
 
 /** A site's request, answered with yes or no. */
 @Composable
-fun AskDialog(text: String, answer: (Boolean) -> Unit) = AlertDialog(
-    { answer(false) }, title = { Text("Kebenaran") }, text = { Text(text) },
-    confirmButton = { Button({ answer(true) }) { Text("Benarkan") } }, dismissButton = { TextButton({ answer(false) }) { Text("Tolak") } },
+fun AskDialog(text: String, title: String = "Kebenaran", yes: String = "Benarkan", no: String = "Tolak", answer: (Boolean) -> Unit) = AlertDialog(
+    { answer(false) }, title = { Text(title) }, text = { Text(text) },
+    confirmButton = { Button({ answer(true) }) { Text(yes) } }, dismissButton = { TextButton({ answer(false) }) { Text(no) } },
 )

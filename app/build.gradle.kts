@@ -47,6 +47,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Compressed code makes the APK smaller; Android unpacks it on install.
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        dex.useLegacyPackaging = true
+        resources.excludes += listOf("META-INF/*.version", "META-INF/androidx/**", "META-INF/**/LICENSE*", "kotlin/**", "DebugProbesKt.bin", "kotlin-tooling-metadata.json")
+    }
+    androidResources { localeFilters += listOf("ms", "en") }
+    dependenciesInfo { includeInApk = false }
+
     buildFeatures {
         compose = true
         buildConfig = true

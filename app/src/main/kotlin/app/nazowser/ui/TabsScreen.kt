@@ -33,6 +33,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,10 +53,12 @@ import app.nazowser.web.hostOf
 @Composable
 fun TabsScreen(onBack: () -> Unit) {
     val state = rememberLazyGridState((Tabs.list.indexOf(Tabs.current)).coerceAtLeast(0))
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AskDialog("${Tabs.list.size} tab akan ditutup.", "Tutup semua tab?", "Tutup", "Batal") { yes -> asking = false; if (yes) { Tabs.closeAll(); onBack() } }
     Scaffold(
         topBar = {
             Bar("${Tabs.list.size} tab", onBack) {
-                Action(Icons.Delete, "Tutup semua") { Tabs.closeAll(); onBack() }
+                Action(Icons.Delete, "Tutup semua") { asking = true }
                 Action(Icons.Add, "Tab baru") { Tabs.open(); onBack() }
             }
         },

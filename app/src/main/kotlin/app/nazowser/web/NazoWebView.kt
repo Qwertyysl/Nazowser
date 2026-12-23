@@ -362,7 +362,7 @@ private class Chrome(private val tab: Tab) : WebChromeClient() {
     }
 
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, result: Message): Boolean {
-        if (!isUserGesture) { Blocker.count(tab, "popup", tab.url); return false }
+        if (!isUserGesture) { Blocker.count(tab, "popup", ""); return false }
         val child = Tabs.popup(tab.url)
         (result.obj as WebView.WebViewTransport).webView = child.view
         result.sendToTarget()

@@ -26,12 +26,20 @@ url = "2"
 webpki-roots = "1"
 
 
+# Small, except for the code that runs on every request or every byte.
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"
+
+[profile.release.package]
+adblock.opt-level = 3
+regex-automata.opt-level = 3
+aho-corasick.opt-level = 3
+memchr.opt-level = 3
+ring.opt-level = 3
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

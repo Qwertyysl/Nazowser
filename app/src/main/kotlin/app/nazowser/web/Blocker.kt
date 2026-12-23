@@ -99,7 +99,7 @@ object Blocker {
     /** `type` as in [Stats.TYPE]. */
     fun count(tab: Tab?, type: String, url: String) {
         val host = hostOf(url)
-        tab?.count(Stats.site(host))
+        tab?.count(Stats.site(host).ifEmpty { "Tetingkap timbul" })
         Stats.blocked(type, host)
         total.value += 1
         if (unsaved.incrementAndGet() >= 50) flush()

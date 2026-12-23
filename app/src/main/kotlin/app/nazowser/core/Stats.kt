@@ -27,7 +27,7 @@ object Stats {
     private fun today() = LocalDate.now().toEpochDay()
 
     fun add(kind: String, name: String, n: Long = 1) { if (n > 0) fresh.merge(Key(today(), kind, name), n, Long::plus) }
-    fun blocked(type: String, host: String) { add(TYPE, type); add(HOST, site(host)) }
+    fun blocked(type: String, host: String) { add(TYPE, type); if (host.isNotEmpty()) add(HOST, site(host)) }
 
     fun flush() = Db.io.execute(::write)
 

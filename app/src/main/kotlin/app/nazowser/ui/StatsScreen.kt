@@ -105,7 +105,7 @@ fun StatsScreen(onBack: () -> Unit) {
             }
         }
     }
-    if (asking) AskDialog("Kosongkan semua statistik?") { yes -> asking = false; if (yes) { Stats.clear(); Blocker.resetTotal(); wiped++ } }
+    if (asking) AskDialog("Semua kiraan dan graf akan dipadam.", "Kosongkan statistik?", "Kosongkan", "Batal") { yes -> asking = false; if (yes) { Stats.clear(); Blocker.resetTotal(); wiped++ } }
 }
 
 @Composable
