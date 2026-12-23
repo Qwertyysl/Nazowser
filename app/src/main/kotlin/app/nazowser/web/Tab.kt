@@ -148,5 +148,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     }
 
     /** `cmd`: play, pause, seek (`to`), skip (`by`). */
-    fun control(cmd: String, extra: String = "") { view?.bridge?.send("""{"t":"control","cmd":"$cmd"$extra}""") }
+    fun control(cmd: String, extra: String = "") {
+        if (cmd == "play") view?.rouse()
+        view?.bridge?.send("""{"t":"control","cmd":"$cmd"$extra}""")
+    }
 }

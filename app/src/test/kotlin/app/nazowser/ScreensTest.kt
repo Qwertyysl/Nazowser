@@ -322,6 +322,55 @@ class ScreensTest {
         }
     }
 
+    /** Chromium pauses the video of a page that is in no window. */
+    @Test fun playingPageStaysInWindow() {
+        fun page(id: Long) = Tab(id, "https://video.example/$id", "Video").also { it.painted = true }
+        val plays = page(9_100); val rests = page(9_101); val other = page(9_102)
+        app.nazowser.web.bare = true
+        ui.runOnUiThread {
+            for (t in listOf(plays, rests)) t.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), t)
+            other.error = "ujian"
+            Tabs.list += listOf(plays, rests, other)
+            Tabs.select(rests)
+        }
+        ui.waitForIdle()
+        assertTrue(rests.view!!.isAttachedToWindow)
+        ui.runOnUiThread { Tabs.select(plays) }
+        ui.waitForIdle()
+        assertTrue("nothing plays there: no need to stay", !rests.view!!.isAttachedToWindow)
+        val view = plays.view!!
+        val size = view.width to view.height
+        var left = 0
+        view.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {}
+            override fun onViewDetachedFromWindow(v: android.view.View) { left++ }
+        })
+        ui.runOnUiThread { Tabs.onMedia(plays, app.nazowser.web.Media(true, "Lagu", "Seniman", "", 0, 60_000, 1f, true, 0)) }
+
+        ui.runOnUiThread { Tabs.select(other) }
+        ui.waitForIdle()
+        assertTrue("another tab", view.isAttachedToWindow && view.isAttachedToWindow)
+        assertEquals("not laid out anew", size, view.width to view.height)
+        ui.runOnUiThread { Tabs.select(plays) }
+        ui.waitForIdle()
+        assertTrue("back on screen", view.isAttachedToWindow && view.isShown)
+        menu("Settings")
+        ui.waitForIdle()
+        ui.onNodeWithText("Look").assertExists()
+        assertTrue("settings", view.isAttachedToWindow && !view.isShown)
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.waitForIdle()
+        assertTrue("back from settings", view.isAttachedToWindow && view.isShown)
+
+        // Swiped out of the list of apps: the activity goes, the page plays on.
+        val activity = ui.activity
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.DESTROYED)
+        assertTrue(activity.isDestroyed)
+        assertTrue("without the activity", view.isAttachedToWindow)
+        Tabs.closeAll()
+        assertTrue("closed", !view.isAttachedToWindow)
+    }
+
     /** Laying out a heavy page anew for each step of the keyboard is what makes it stutter. */
     @Test fun keyboardMovesPageOnce() {
         val tab = Tab(9_000, "https://berita.example/", "Berita").also { it.error = "ujian"; it.painted = true }

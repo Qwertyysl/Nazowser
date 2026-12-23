@@ -32,6 +32,7 @@ import app.nazowser.ui.NazoTheme
 import app.nazowser.ui.Screen
 import app.nazowser.ui.toUrl
 import app.nazowser.ui.typing
+import app.nazowser.web.Backstage
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tabs
 
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
                 Fullscreen(Tabs.current.fullscreen != null)
             }
         }
+        Backstage.open(this)
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
@@ -86,7 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() { super.onStart(); Tabs.shown() }
     override fun onStop() { super.onStop(); if (!isChangingConfigurations) Tabs.hidden() }
-    override fun onDestroy() { super.onDestroy(); Tabs.detach(this) }
+    override fun onDestroy() { super.onDestroy(); Tabs.detach(this); Backstage.close(this) }
 
     /** Things only an activity can ask the system for. */
     @Composable

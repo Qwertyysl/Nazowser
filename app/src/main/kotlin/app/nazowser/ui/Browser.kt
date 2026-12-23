@@ -108,6 +108,7 @@ import app.nazowser.core.TabStrip
 import app.nazowser.core.count
 import app.nazowser.core.tr
 import app.nazowser.download.Downloads
+import app.nazowser.web.Backstage
 import app.nazowser.web.Printer
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tab
@@ -214,11 +215,11 @@ private fun PageView(tab: Tab) = AndroidView(
     update = { frame ->
         val v = tab.view
         if (frame.getChildAt(0) !== v) {
-            frame.removeAllViews()
+            frame.getChildAt(0)?.let(Backstage::leave)
             if (v != null) { (v.parent as? ViewGroup)?.removeView(v); frame.addView(v, FrameLayout.LayoutParams(-1, -1)) }
         }
     },
-    onRelease = { it.removeAllViews() },
+    onRelease = { it.getChildAt(0)?.let(Backstage::leave) },
 )
 
 /** An icon in the address, with how often it did its work. */

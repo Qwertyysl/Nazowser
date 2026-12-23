@@ -48,7 +48,9 @@ import app.nazowser.download.Downloads
 import app.nazowser.media.PlaybackService
 import org.json.JSONObject
 
-private fun has(feature: String) = WebViewFeature.isFeatureSupported(feature)
+private fun has(feature: String) = !bare && WebViewFeature.isFeatureSupported(feature)
+/** For tests, where there is no engine behind the view though it says there is. */
+internal var bare = false
 
 /** False on WebViews too old for our page scripts: requests are still blocked, the rest is not there. */
 val scriptsSupported by lazy { has(WebViewFeature.DOCUMENT_START_SCRIPT) && has(WebViewFeature.WEB_MESSAGE_LISTENER) }
@@ -135,6 +137,13 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     override fun onWindowVisibilityChanged(visibility: Int) {
         val keep = Settings.now.background && tab.media?.playing == true
         super.onWindowVisibilityChanged(if (keep) VISIBLE else visibility)
+    }
+    val playing get() = !gone && tab.media?.playing == true
+    /** Asked to play from the notification while it rests out of sight. */
+    fun rouse() {
+        if (!isAttachedToWindow) Backstage.keep(this)
+        onResume()
+        super.onWindowVisibilityChanged(VISIBLE)
     }
 
     fun go(url: String) {
