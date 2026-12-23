@@ -1,0 +1,349 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
+package app.nazowser.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.nazowser.core.Settings
+import app.nazowser.download.Download
+import app.nazowser.download.Downloads
+import app.nazowser.download.Offer
+import app.nazowser.download.State
+import app.nazowser.web.Prompts
+
+private enum class Show(val label: String) { ALL("Semua"), BUSY("Berjalan"), DONE("Siap"), STOPPED("Terhenti") }
+
+@Composable
+fun DownloadsScreen(onBack: () -> Unit) {
+    val all by Downloads.list.collectAsState()
+    val trash by Downloads.trash.collectAsState()
+    var show by remember { mutableStateOf(Show.ALL) }
+    var selected by remember { mutableStateOf(emptySet<Long>()) }
+    var asking by remember { mutableStateOf<Pair<String, Set<Long>>?>(null) }
+    var menu by remember { mutableStateOf(false) }
+
+    val present = all.filter { it.id !in trash?.ids.orEmpty() }
+    val list = present.filter {
+        when (show) {
+            Show.ALL -> true
+            Show.BUSY -> it.busy
+            Show.DONE -> it.state == State.DONE
+            Show.STOPPED -> it.state == State.PAUSED || it.state == State.FAILED
+        }
+    }
+    LaunchedEffect(present.size) { selected = selected intersect present.map { it.id }.toSet() }
+    val chosen = present.filter { it.id in selected }
+    BackHandler(selected.isNotEmpty()) { selected = emptySet() }
+
+    Scaffold(
+        topBar = {
+            if (selected.isEmpty()) Bar("Muat turun", onBack) {
+                if (present.any { it.busy }) Action(Icons.Pause, "Jeda semua") { Downloads.pause(present.map { it.id }) }
+                else if (present.any { it.state == State.PAUSED || it.state == State.FAILED }) Action(Icons.Play, "Sambung semua") { Downloads.resume(present.map { it.id }) }
+                Box {
+                    Action(Icons.More, "Lagi") { menu = true }
+                    DropdownMenu(menu, { menu = false }) {
+                        @Composable
+                        fun item(icon: ImageVector, text: String, enabled: Boolean, run: () -> Unit) =
+                            DropdownMenuItem({ Text(text) }, { menu = false; run() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
+                        item(Icons.SelectAll, "Pilih fail", list.isNotEmpty()) { selected = setOf(list.first().id) }
+                        item(Icons.Check, "Kosongkan yang siap", present.any { it.state == State.DONE }) {
+                            Downloads.removeLater(present.filter { it.state == State.DONE }.map { it.id }.toSet(), files = false)
+                        }
+                        item(Icons.Refresh, "Cuba semula yang gagal", present.any { it.state == State.FAILED }) {
+                            Downloads.resume(present.filter { it.state == State.FAILED }.map { it.id })
+                        }
+                        item(Icons.Delete, "Kosongkan semua", present.isNotEmpty()) { asking = "Kosongkan semua ${present.size} muat turun?" to present.map { it.id }.toSet() }
+                    }
+                }
+            } else Bar("${selected.size} dipilih", { selected = emptySet() }, Icons.Close) {
+                Action(Icons.SelectAll, "Pilih semua") { selected = if (selected.size == list.size) emptySet() else list.map { it.id }.toSet() }
+                if (chosen.any { it.busy }) Action(Icons.Pause, "Jeda") { Downloads.pause(selected) }
+                if (chosen.any { it.state == State.PAUSED || it.state == State.FAILED }) Action(Icons.Play, "Sambung") { Downloads.resume(selected) }
+                if (chosen.any { it.state == State.DONE }) Action(Icons.Share, "Kongsi") { Downloads.share(chosen) }
+                Action(Icons.Delete, "Buang") { asking = "Buang ${selected.size} muat turun?" to selected }
+            }
+        },
+        snackbarHost = {
+            trash?.let { t ->
+                Snackbar(Modifier.padding(16.dp), action = { TextButton({ Downloads.undoRemove() }) { Text("Batal", color = MaterialTheme.colorScheme.inversePrimary) } }) {
+                    Text(if (t.files) "${t.ids.size} fail dipadam" else "${t.ids.size} dibuang dari senarai")
+                }
+            }
+        },
+    ) { inner ->
+        LazyColumn(Modifier.padding(inner).fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item("speed") { SpeedCard(present) }
+            item("filter") {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Show.entries.forEach { s -> FilterChip(show == s, { show = s }, { Text(s.label) }) }
+                }
+            }
+            if (list.isEmpty()) item("none") {
+                Column(Modifier.fillMaxWidth().padding(top = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Download, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.outline)
+                    Text("Tiada muat turun di sini", Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(list, key = { it.id }) { d ->
+                Row(Modifier.animateItem()) {
+                    Swipe(d, enabled = selected.isEmpty()) {
+                        Item(d, d.id in selected, onClick = {
+                            when {
+                                selected.isNotEmpty() -> selected = if (d.id in selected) selected - d.id else selected + d.id
+                                d.state == State.DONE -> if (!Downloads.open(d)) Prompts.message.value = "Tiada app untuk buka fail ini"
+                                d.busy -> Downloads.pause(listOf(d.id))
+                                else -> Downloads.resume(listOf(d.id))
+                            }
+                        }, onLongClick = { selected = selected + d.id })
+                    }
+                }
+            }
+        }
+    }
+    asking?.let { (question, ids) ->
+        RemoveDialog(question, onClose = { asking = null }) { files -> selected = emptySet(); Downloads.removeLater(ids, files) }
+    }
+}
+
+@Composable
+private fun RemoveDialog(question: String, onClose: () -> Unit, onRemove: (files: Boolean) -> Unit) {
+    var files by remember { mutableStateOf(false) }
+    AlertDialog(
+        onClose, confirmButton = { Button({ onRemove(files); onClose() }) { Text(if (files) "Padam fail" else "Buang dari senarai") } },
+        dismissButton = { TextButton(onClose) { Text("Batal") } }, title = { Text(question) },
+        text = {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable { files = !files }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(files, { files = it })
+                Column { Text("Padam sekali dengan fail"); Text("Fail yang belum siap sentiasa dipadam.", style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+    )
+}
+
+/** Swipe right: off the list. Swipe left: delete the file as well. */
+@Composable
+private fun Swipe(d: Download, enabled: Boolean, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * .4f })
+    LaunchedEffect(state.currentValue) {
+        when (state.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> Downloads.removeLater(setOf(d.id), files = false)
+            SwipeToDismissBoxValue.EndToStart -> Downloads.removeLater(setOf(d.id), files = true)
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
+    }
+    // Brought back by "undo".
+    val trash by Downloads.trash.collectAsState()
+    LaunchedEffect(trash) { if (trash == null && state.currentValue != SwipeToDismissBoxValue.Settled) state.reset() }
+    SwipeToDismissBox(state, gesturesEnabled = enabled, backgroundContent = {
+        val direction = state.dismissDirection
+        val file = direction == SwipeToDismissBoxValue.EndToStart
+        if (direction != SwipeToDismissBoxValue.Settled) Row(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(if (file) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (file) Arrangement.End else Arrangement.Start,
+        ) {
+            val tint = if (file) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+            Icon(if (file) Icons.DeleteFile else Icons.Close, null, tint = tint)
+            Spacer(Modifier.width(10.dp))
+            Text(if (file) "Padam fail" else "Buang dari senarai", color = tint)
+        }
+    }) { content() }
+}
+
+/** Normal against boosted, both measured on this device's own downloads. */
+@Composable
+private fun SpeedCard(all: List<Download>) {
+    val running = all.filter { it.state == State.RUNNING }
+    val shown = running.firstOrNull() ?: all.firstOrNull { it.boosted > 0 } ?: return
+    val measuring = running.isNotEmpty() && shown.measuring
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.primaryContainer) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Bolt, null, tint = MaterialTheme.colorScheme.primary)
+                Text(if (running.isEmpty()) "Muat turun terakhir" else if (measuring) "Mengukur kelajuan biasa…" else "Booster aktif", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.titleMedium)
+                if (shown.normal > 0 && shown.boosted > shown.normal) Text("%.1f×".format(shown.boosted.toDouble() / shown.normal), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (running.isNotEmpty()) Text(speed(running.sumOf { it.speed }), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.displaySmallEmphasized)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Meter("Biasa · 1 sambungan", shown.normal, shown.boosted, Modifier.weight(1f))
+                Meter("Booster · hingga ${shown.connections}", shown.boosted, shown.boosted, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Meter(label: String, value: Long, most: Long, modifier: Modifier) = Column(modifier) {
+    Text(label, style = MaterialTheme.typography.labelMedium)
+    Text(speed(value), style = MaterialTheme.typography.titleMedium)
+    val c = MaterialTheme.colorScheme
+    Canvas(Modifier.fillMaxWidth().padding(top = 6.dp).height(8.dp)) {
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(c.onPrimaryContainer.copy(alpha = .15f), cornerRadius = r)
+        if (most > 0 && value > 0) drawRoundRect(c.primary, size = Size(size.width * (value.toFloat() / most).coerceIn(.03f, 1f), size.height), cornerRadius = r)
+    }
+}
+
+@Composable
+private fun Item(d: Download, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val c = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), if (selected) c.secondaryContainer else c.surfaceContainer) {
+        Column(Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(start = 16.dp, top = 12.dp, bottom = 14.dp, end = 4.dp).animateContentSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(if (selected) c.primary else c.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                    Icon(if (selected) Icons.Check else if (d.mime.startsWith("image/")) Icons.Image else Icons.File, null, tint = if (selected) c.onPrimary else c.onSurfaceVariant)
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text(d.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    Text(status(d), style = MaterialTheme.typography.bodySmall, color = if (d.state == State.FAILED) c.error else c.onSurfaceVariant)
+                }
+                when (d.state) {
+                    State.RUNNING, State.QUEUED, State.WAITING -> FilledTonalIconButton({ Downloads.pause(listOf(d.id)) }) { Icon(Icons.Pause, "Jeda") }
+                    State.PAUSED -> FilledTonalIconButton({ Downloads.resume(listOf(d.id)) }) { Icon(Icons.Play, "Sambung") }
+                    State.FAILED -> FilledTonalIconButton({ Downloads.resume(listOf(d.id)) }) { Icon(Icons.Refresh, "Cuba semula") }
+                    State.DONE -> Unit
+                }
+                Box {
+                    Action(Icons.More, "Lagi") { menu = true }
+                    DropdownMenu(menu, { menu = false }) {
+                        @Composable
+                        fun item(icon: ImageVector, text: String, run: () -> Unit) = DropdownMenuItem({ Text(text) }, { menu = false; run() }, leadingIcon = { Icon(icon, null) })
+                        if (d.state == State.DONE) {
+                            item(Icons.File, "Buka") { if (!Downloads.open(d)) Prompts.message.value = "Tiada app untuk buka fail ini" }
+                            item(Icons.Share, "Kongsi") { Downloads.share(listOf(d)) }
+                        }
+                        if (d.url.isNotEmpty()) {
+                            item(Icons.Copy, "Salin pautan") { context.copy(d.url) }
+                            item(Icons.Download, "Muat turun semula") { Downloads.again(d) }
+                        }
+                        item(Icons.Check, "Pilih", onLongClick)
+                        item(Icons.Close, "Buang dari senarai") { Downloads.removeLater(setOf(d.id), files = false) }
+                        item(Icons.DeleteFile, "Padam fail sekali") { Downloads.removeLater(setOf(d.id), files = true) }
+                    }
+                }
+            }
+            if (d.state != State.DONE) {
+                Spacer(Modifier.height(10.dp))
+                if (d.segments.size > 1) Segments(d, Modifier.fillMaxWidth().padding(end = 12.dp).height(12.dp))
+                else if (d.state == State.RUNNING && d.total <= 0) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
+                else LinearWavyProgressIndicator({ d.fraction }, Modifier.fillMaxWidth().padding(end = 12.dp), amplitude = { if (d.state == State.RUNNING) 1f else 0f })
+                if (d.state == State.RUNNING) Row(Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp)) {
+                    Text("Biasa ${speed(d.normal)}  →  Booster ${speed(d.boosted)}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = c.primary)
+                    Text("${d.active}/${d.connections}" + if (d.retries > 0) " · ${d.retries}× cuba semula" else "", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
+                }
+            }
+        }
+    }
+}
+
+private fun status(d: Download): String {
+    val amount = if (d.total > 0) "${size(d.done)} / ${size(d.total)}" else size(d.done)
+    return when (d.state) {
+        State.QUEUED -> "Dalam giliran"
+        State.RUNNING -> if (d.done == 0L && d.speed == 0L) "Menyambung…" else listOfNotNull("${speed(d.speed)} · $amount", d.secondsLeft?.let { "lagi " + duration(it) }).joinToString(" · ")
+        State.PAUSED -> "Dijeda · $amount"
+        State.WAITING -> "Menunggu sambungan, akan cuba semula · $amount"
+        State.DONE -> "${size(d.total)} · ${ago(d.time)}"
+        State.FAILED -> "Gagal: ${d.error ?: "tidak diketahui"}"
+    }
+}
+
+/** One lane per connection's part of the file. */
+@Composable
+private fun Segments(d: Download, modifier: Modifier) {
+    val c = MaterialTheme.colorScheme
+    Canvas(modifier.clip(CircleShape)) {
+        drawRect(c.surfaceContainerHighest)
+        if (d.total <= 0) return@Canvas
+        val per = size.width / d.total
+        d.segments.forEach { (start, pos, end) ->
+            drawRect(if (d.state == State.RUNNING) c.primary else c.outline, Offset(start * per, 0f), Size((pos - start) * per, size.height))
+            if (start > 0) drawRect(c.surfaceContainer, Offset(start * per - 1, 0f), Size(2f, size.height))
+            if (pos in (start + 1)..<end && d.state == State.RUNNING) drawRect(c.tertiary, Offset(pos * per - 2, 0f), Size(4f, size.height))
+        }
+    }
+}
+
+/** Shown before a download starts. */
+@Composable
+fun OfferDialog(o: Offer, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(o.name) }
+    var connections by remember { mutableFloatStateOf(Settings.now.connections.toFloat()) }
+    AlertDialog(
+        onClose, title = { Text("Muat turun fail?") },
+        confirmButton = { Button({ Downloads.start(o, name, connections.toInt()); onClose() }, enabled = name.isNotBlank()) { Text("Muat turun") } },
+        dismissButton = { TextButton(onClose) { Text("Batal") } },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nama fail") })
+                Text(if (o.size > 0) size(o.size) else "Saiz tidak diketahui", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                Text("Sambungan serentak: ${connections.toInt()}", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.labelLarge)
+                Slider(connections, { connections = it }, valueRange = 1f..16f, steps = 14)
+            }
+        },
+    )
+}

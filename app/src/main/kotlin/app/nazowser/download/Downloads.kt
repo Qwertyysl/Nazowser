@@ -274,6 +274,22 @@ object Downloads {
         DownloadService.refresh()
     }
 
+    /** Removal that can still be undone; hidden from the list meanwhile. */
+    data class Trash(val ids: Set<Long>, val files: Boolean)
+    val trash = MutableStateFlow<Trash?>(null)
+    private var emptying: Job? = null
+    fun removeLater(ids: Set<Long>, files: Boolean) {
+        trash.value?.let { remove(it.ids, it.files) }
+        emptying?.cancel()
+        trash.value = Trash(ids, files)
+        emptying = scope.launch {
+            delay(6000)
+            trash.value?.let { remove(it.ids, it.files).join() }
+            trash.value = null
+        }
+    }
+    fun undoRemove() { emptying?.cancel(); trash.value = null }
+
     fun open(d: Download): Boolean = view(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(d.file), app.contentResolver.getType(Uri.parse(d.file)) ?: d.mime))
     fun share(items: List<Download>): Boolean {
         val uris = ArrayList(items.filter { it.state == State.DONE }.map { Uri.parse(it.file) })

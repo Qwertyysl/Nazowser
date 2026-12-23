@@ -1,25 +1,121 @@
 package app.nazowser
 
+import android.Manifest
+import android.app.SearchManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.util.Patterns
+import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.key
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import app.nazowser.core.Settings
+import app.nazowser.download.Downloads
+import app.nazowser.media.PlaybackService
+import app.nazowser.ui.AskDialog
+import app.nazowser.ui.Browser
+import app.nazowser.ui.NazoTheme
+import app.nazowser.ui.Screen
+import app.nazowser.ui.toUrl
+import app.nazowser.web.Prompts
 import app.nazowser.web.Tabs
 
 class MainActivity : ComponentActivity() {
+    private var screen by mutableStateOf(Screen.PAGE)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Tabs.attach(this)
-        intent.dataString?.let { Tabs.open(it) }
-        setContent { val v = Tabs.current.view; if (v != null) key(v) { AndroidView({ (v.parent as? android.view.ViewGroup)?.removeView(v); v }, Modifier.fillMaxSize()) } }
+        if (savedInstanceState == null) handle(intent)
+        setContent {
+            val p by Settings.flow.collectAsState()
+            NazoTheme(p) {
+                Browser(p, screen) { screen = it }
+                Requests()
+                Fullscreen(Tabs.current.fullscreen != null)
+            }
+        }
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.dataString?.let { Tabs.open(it) } }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
+
+    private fun handle(i: Intent) {
+        when (i.action) {
+            Intent.ACTION_VIEW -> i.dataString?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let { show(it) }
+            Intent.ACTION_WEB_SEARCH -> i.getStringExtra(SearchManager.QUERY)?.let { show(toUrl(it)) }
+            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)?.let { t ->
+                val m = Patterns.WEB_URL.matcher(t)
+                show(if (m.find()) toUrl(m.group()) else toUrl(t))
+            }
+            SHOW_DOWNLOADS -> screen = Screen.DOWNLOADS
+            SHOW_PLAYING -> { PlaybackService.tab?.let(Tabs::select); screen = Screen.PAGE }
+        }
+    }
+    private fun show(url: String) { Tabs.open(url); screen = Screen.PAGE }
+
     override fun onStart() { super.onStart(); Tabs.shown() }
-    override fun onStop() { super.onStop(); Tabs.hidden() }
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) Tabs.hidden() }
     override fun onDestroy() { super.onDestroy(); Tabs.detach(this) }
-    companion object { const val SHOW_PLAYING = "playing"; const val SHOW_DOWNLOADS = "downloads" }
+
+    /** Things only an activity can ask the system for. */
+    @Composable
+    private fun Requests() {
+        val files by Prompts.files.collectAsState()
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            Prompts.files.value?.done?.invoke(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data) ?: r.data?.clipData?.let { c -> Array(c.itemCount) { c.getItemAt(it).uri } })
+        }
+        LaunchedEffect(files) { files?.let { f -> runCatching { pick.launch(f.intent) }.onFailure { f.done(null) } } }
+
+        val ask by Prompts.ask.collectAsState()
+        val permit = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+            val a = Prompts.ask.value
+            Prompts.ask.value = null
+            a?.answer?.invoke(r.values.any { it })
+        }
+        ask?.let { a ->
+            AskDialog(a.text) { yes ->
+                if (yes && a.android.any { !Prompts.granted(it) }) permit.launch(a.android.toTypedArray())
+                else { Prompts.ask.value = null; a.answer(yes) }
+            }
+        }
+
+        // Ask about notifications when there is first something to show.
+        val downloads by Downloads.list.collectAsState()
+        val needed = Tabs.playing != null || downloads.any { it.busy }
+        val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        LaunchedEffect(needed) {
+            if (needed && Build.VERSION.SDK_INT >= 33 && !Prompts.granted(Manifest.permission.POST_NOTIFICATIONS) && Settings.mark("askedNotify") == 0L) {
+                Settings.mark("askedNotify", 1)
+                notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    @Composable
+    private fun Fullscreen(on: Boolean) = LaunchedEffect(on) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (on) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
+        val wide = (Tabs.current.media)?.video == true
+        requestedOrientation = if (on && wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    companion object {
+        const val SHOW_PLAYING = "app.nazowser.PLAYING"
+        const val SHOW_DOWNLOADS = "app.nazowser.DOWNLOADS"
+    }
 }
