@@ -11,6 +11,7 @@ import androidx.webkit.WebViewCompat
 import app.nazowser.core.Db
 import app.nazowser.core.Settings
 import org.json.JSONObject
+import java.util.concurrent.Callable
 
 /**
  * What the user usually types in the field they are in. Talks to
@@ -48,7 +49,8 @@ class Usual(private val site: String, private val key: String, private val id: S
                 "at" -> {
                     at = id
                     tab.usual = null
-                    Tabs.work({ Db.inputs(site, key) }) { all ->
+                    // In turn after what was just learnt one row up.
+                    Tabs.work({ Db.io.submit(Callable { Db.inputs(site, key) }).get() }) { all ->
                         if (all.isNullOrEmpty() || at != id || tab.view != view) return@work
                         tab.usual = Usual(site, key, id, reply, all).also { it.send(JSONObject().put("t", "known")) }
                     }
