@@ -66,6 +66,7 @@ fun Modifier.loading(style: Loading, on: Boolean, progress: Float): Modifier {
     // Moves only while something loads, and not for ever: a page that never
     // ends must not keep the screen busy.
     if (on) LaunchedEffect(Unit) {
+        time = 0f
         val start = withInfiniteAnimationFrameMillis { it }
         while (time < 30f) withInfiniteAnimationFrameMillis { time = (it - start) / 1000f }
     }

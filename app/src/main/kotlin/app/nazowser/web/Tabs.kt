@@ -128,9 +128,9 @@ object Tabs {
      * Android took its process, would be a blank screen.
      */
     fun sync() {
-        val t = current
-        fun missing() = visible && t == current && !t.home && t.view == null && t.error == null && t.url.isNotEmpty()
-        if (missing()) whenReady { if (missing()) { wake(t); sync() } }
+        fun missing(it: Tab) = visible && it in front && !it.home && it.view == null && it.error == null && it.url.isNotEmpty()
+        // The current page last, so that it is not the one to make room.
+        front.asReversed().filter(::missing).forEach { whenReady { if (missing(it)) { wake(it); sync() } } }
         // What is behind a window goes on too: pages wait for the windows they open.
         val seen = front
         list.forEach {
@@ -210,7 +210,7 @@ object Tabs {
         // A page that opened a window still talks to it, and gives a new one
         // its contents: without that it would stay blank.
         val openers = list.mapNotNull { t -> t.opener.takeIf { t.view != null || t == current } }
-        val idle = list.filter { it.view != null && it != current && it.media?.playing != true && it !in openers }.sortedByDescending { it.lastUsed }
+        val idle = list.filter { it.view != null && it.media?.playing != true && it !in openers && it !in front && !it.written }.sortedByDescending { it.lastUsed }
         idle.drop((keep - 1).coerceAtLeast(0)).forEach(::sleep)
     }
 

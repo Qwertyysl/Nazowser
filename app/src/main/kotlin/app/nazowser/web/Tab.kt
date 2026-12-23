@@ -62,6 +62,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var opener: Tab? by mutableStateOf(null)
     /** Shown as a window over its opener, as a desktop browser would, instead of in its place. */
     var floating by mutableStateOf(false)
+    /** Its page was written by another and has no address to be loaded from again. */
+    val written get() = opener != null && !home && (url.isEmpty() || url.startsWith("about:"))
     /** The tab seen behind this window; `null` for one that fills the screen. */
     val under get() = if (floating) opener else null
 

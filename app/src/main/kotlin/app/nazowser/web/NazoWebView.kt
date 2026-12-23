@@ -484,6 +484,13 @@ private class Client(private val tab: Tab) : WebViewClient() {
             t.view?.dispose()
             t.view = null; t.media = null; t.loading = false; t.canBack = false; t.canForward = false
         }
+        // A window cannot come back: what its page wrote into it is gone, and so
+        // is their link.
+        val windows = Tabs.list.filter { it.floating }
+        if (windows.isNotEmpty()) {
+            if (Tabs.current in windows) Prompts.message.value = "Tetingkap ditutup kerana memori telefon penuh"
+            windows.forEach { Tabs.close(it, undo = false) }
+        }
         PlaybackService.sync()
         val t = Tabs.current
         if (t.url.isEmpty()) t.home = true
