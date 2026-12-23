@@ -284,8 +284,15 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onStats: (Boolean
             }
         }
         IconButton(onTabs, Modifier.width(44.dp)) {
-            Box(Modifier.size(24.dp).background(c.onSurfaceVariant, RoundedCornerShape(7.dp)).padding(2.dp).background(c.surface, RoundedCornerShape(5.dp)).semantics { contentDescription = count(Tabs.list.size, "tab", "tab") }, contentAlignment = Alignment.Center) {
-                Text(if (Tabs.list.size > 99) "∞" else "${Tabs.list.size}", style = MaterialTheme.typography.labelSmall)
+            Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.size(24.dp).background(c.onSurfaceVariant, RoundedCornerShape(7.dp)).padding(2.dp).background(c.surface, RoundedCornerShape(5.dp)).semantics { contentDescription = count(Tabs.list.size, "tab", "tab") }, contentAlignment = Alignment.Center) {
+                    Text(if (Tabs.list.size > 99) "∞" else "${Tabs.list.size}", style = MaterialTheme.typography.labelSmall)
+                }
+                // The list is closed most of the time: say here that a tab left behind is heard.
+                if (Tabs.playing.let { it != null && it != tab }) Icon(
+                    Icons.Sound, tr("Sound from another tab", "Bunyi dari tab lain"),
+                    Modifier.offset(11.dp, (-11).dp).size(16.dp).background(c.surface, CircleShape).padding(1.dp), tint = c.primary,
+                )
             }
         }
         MenuButton(onMenu)

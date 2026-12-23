@@ -523,8 +523,19 @@ class ScreensTest {
         ui.onNodeWithText("New tab").performClick()
         listOf("https://www.youtube.com/" to "Lagu Raya terbaik 2026 - YouTube", "https://ms.wikipedia.org/" to "Wikipedia Bahasa Melayu", "https://www.lowyat.net/" to "Lowyat.NET")
             .forEach { (url, title) -> Tabs.list += Tab(1000L + Tabs.list.size, url, title) }
+        ui.onNodeWithContentDescription("Sound from another tab").assertDoesNotExist()
+        Settings.update { copy(tabStrip = app.nazowser.core.TabStrip.TOP) }
+        ui.runOnUiThread { Tabs.list.first { it.url.contains("youtube") }.media = app.nazowser.web.Media(true, "Lagu Raya", "", "", 0, 60_000, 1f, true, 0) }
+        ui.onNodeWithContentDescription("Playing").assertExists()
+        ui.onNodeWithContentDescription("Sound from another tab").assertExists()
+        shot("strip-sound")
+        Settings.update { copy(tabStrip = app.nazowser.core.TabStrip.HIDDEN) }
         ui.onNode(hasContentDescription("${Tabs.list.size} tabs")).performClick()
+        ui.onNodeWithContentDescription("Playing").assertExists()
         shot("tabs")
+        // Paused: nothing to be heard from it.
+        ui.runOnUiThread { Tabs.list.first { it.media != null }.run { media = media!!.copy(playing = false) } }
+        ui.onNodeWithContentDescription("Playing").assertDoesNotExist()
         ui.onAllNodesWithText("Home").onFirst().performClick()
         ui.onNodeWithText("YouTube").assertExists()
         ui.runOnIdle { Tabs.closeAll() }

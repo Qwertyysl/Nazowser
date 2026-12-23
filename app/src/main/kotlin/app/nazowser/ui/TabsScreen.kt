@@ -76,9 +76,14 @@ fun TabsScreen(onBack: () -> Unit) {
 
 @Composable
 private fun Mark(t: Tab, dp: Int) {
-    if (t.media?.playing == true) Icon(Icons.Play, tr("Playing", "Sedang main"), Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.primary)
-    else if (t.home) Icon(Icons.Home, null, Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (t.home) Icon(Icons.Home, null, Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     else SiteIcon(t.url, hostOf(t.url).removePrefix("www."), dp)
+}
+
+/** Which tab the sound comes from. */
+@Composable
+private fun Sounds(t: Tab, modifier: Modifier) {
+    if (t.media?.playing == true) Icon(Icons.Sound, tr("Playing", "Sedang main"), modifier, tint = MaterialTheme.colorScheme.primary)
 }
 
 @Composable
@@ -94,6 +99,7 @@ private fun TabRow(t: Tab, modifier: Modifier, onClick: () -> Unit) {
             Text(t.shownTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             if (!t.home) Text(hostOf(t.url).removePrefix("www."), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
         }
+        Sounds(t, Modifier.padding(start = 8.dp).size(20.dp))
         IconButton({ Tabs.close(t) }) { Icon(Icons.Close, tr("Close ${t.shownTitle}", "Tutup ${t.shownTitle}"), Modifier.size(18.dp), tint = c.onSurfaceVariant) }
     }
 }
@@ -115,6 +121,7 @@ fun Strip() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Mark(t, 16)
+                    Sounds(t, Modifier.padding(start = 4.dp).size(16.dp))
                     Text(t.shownTitle, Modifier.weight(1f, fill = false).padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     // Only here, so that choosing a tab never closes it.
                     if (here) Box(
