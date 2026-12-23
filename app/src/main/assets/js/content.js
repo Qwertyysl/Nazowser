@@ -16,7 +16,7 @@
     const addCss = css => {
         if (!css) return;
         // Constructed sheets are not subject to the page's CSP.
-        sheet ??= new CSSStyleSheet();
+        sheet = sheet ?? new CSSStyleSheet();
         for (const rule of css.split('\n')) {
             if (rule) try { sheet.insertRule(rule, sheet.cssRules.length); } catch {}
         }

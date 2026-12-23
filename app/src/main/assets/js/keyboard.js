@@ -24,7 +24,7 @@
     const store = 'nazowser-keyboard';
     // Kept, as the first look at the store may wait for the disk.
     let kept = null;
-    const chosen = () => { try { return kept ??= JSON.parse(localStorage.getItem(store)) ?? {}; } catch { return kept = {}; } };
+    const chosen = () => { try { return kept = kept ?? JSON.parse(localStorage.getItem(store)) ?? {}; } catch { return kept = {}; } };
     window.addEventListener('storage', e => { if (e.key === store || e.key === null) kept = null; });
     // Rows of a table are one kind of field: qty[12][3] and qty[40][1].
     const keyOf = e => (e.name || e.id).replace(/\d+/g, '#');

@@ -126,6 +126,10 @@ const checks = {
         await p.evaluate(() => { movie_player.classList.remove('ad-showing'); const v = document.querySelector('video'); v.currentTime = 40; return v.play(); });
         await p.waitForFunction(() => !document.querySelector('video').muted, null, { timeout: 5000 });
     },
+    // A phone may never have updated its WebView: one word it does not know and the whole script is dead.
+    async 'scripts can be read by the WebView of Android 11'() {
+        for (const name of [ 'content', 'keyboard', 'page' ]) assert.doesNotMatch(js(name), /(\?\?|\|\||&&)=/, name);
+    },
     async 'playback is reported for the notification'() {
         const { p } = await open(true, watch);
         await p.evaluate(() => document.querySelector('video').play());
