@@ -129,7 +129,10 @@ const checks = {
     async 'playback is reported for the notification'() {
         const { p } = await open(true, watch);
         await p.evaluate(() => document.querySelector('video').play());
-        await p.waitForFunction(() => sent.some(m => m.t === 'media' && m.playing), null, { timeout: 5000 });
+        await p.waitForFunction(() => sent.some(m => m.t === 'media' && m.playing && m.loud), null, { timeout: 5000 });
+        // Muted by hand: it goes on, but is not heard.
+        await p.evaluate(() => { document.querySelector('video').muted = true; });
+        await p.waitForFunction(() => sent.at(-1).playing && sent.at(-1).loud === false, null, { timeout: 5000 });
         await p.evaluate(() => port.onmessage({ data: '{"t":"control","cmd":"pause"}' }));
         await p.waitForFunction(() => sent.at(-1).t === 'media' && !sent.at(-1).playing, null, { timeout: 5000 });
     },

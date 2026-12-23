@@ -355,7 +355,7 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
                 media = reply
                 Tabs.onMedia(tab, Media(
                     m.optBoolean("playing"), m.optString("title").take(200), m.optString("artist").take(200), m.optString("art").take(2000),
-                    m.optLong("position"), m.optLong("duration"), m.optDouble("rate", 1.0).toFloat(), m.optInt("width") > 0, SystemClock.elapsedRealtime(),
+                    m.optLong("position"), m.optLong("duration"), m.optDouble("rate", 1.0).toFloat(), m.optInt("width") > 0, SystemClock.elapsedRealtime(), m.optBoolean("loud", true),
                 ))
             }
             "media-gone" -> if (media != null) { media = null; Tabs.onMedia(tab, null) }

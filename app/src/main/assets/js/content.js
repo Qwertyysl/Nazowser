@@ -126,6 +126,7 @@
         const m = {
             t: 'media',
             playing: !media.paused && !media.ended,
+            loud: audible(media),
             title: meta?.title || document.title || location.hostname,
             artist: meta?.artist || location.hostname,
             art: artwork(),

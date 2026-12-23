@@ -289,7 +289,7 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onStats: (Boolean
                     Text(if (Tabs.list.size > 99) "∞" else "${Tabs.list.size}", style = MaterialTheme.typography.labelSmall)
                 }
                 // The list is closed most of the time: say here that a tab left behind is heard.
-                if (Tabs.playing.let { it != null && it != tab }) Icon(
+                if (Tabs.list.any { it != tab && it.sounds }) Icon(
                     Icons.Sound, tr("Sound from another tab", "Bunyi dari tab lain"),
                     Modifier.offset(11.dp, (-11).dp).size(16.dp).background(c.surface, CircleShape).padding(1.dp), tint = c.primary,
                 )

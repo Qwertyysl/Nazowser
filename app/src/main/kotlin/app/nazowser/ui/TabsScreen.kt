@@ -80,10 +80,13 @@ private fun Mark(t: Tab, dp: Int) {
     else SiteIcon(t.url, hostOf(t.url).removePrefix("www."), dp)
 }
 
+/** Whether something is heard from this tab. */
+internal val Tab.sounds get() = media?.let { it.playing && it.loud } == true
+
 /** Which tab the sound comes from. */
 @Composable
 private fun Sounds(t: Tab, modifier: Modifier) {
-    if (t.media?.playing == true) Icon(Icons.Sound, tr("Playing", "Sedang main"), modifier, tint = MaterialTheme.colorScheme.primary)
+    if (t.sounds) Icon(Icons.Sound, tr("Playing", "Sedang main"), modifier, tint = MaterialTheme.colorScheme.primary)
 }
 
 @Composable

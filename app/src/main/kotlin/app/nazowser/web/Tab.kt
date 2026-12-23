@@ -20,6 +20,8 @@ data class Media(
     val position: Long, val duration: Long, val rate: Float, val video: Boolean,
     /** `SystemClock.elapsedRealtime` when `position` was true. */
     val at: Long,
+    /** Neither muted nor turned down to nothing. */
+    val loud: Boolean = true,
 )
 
 /**

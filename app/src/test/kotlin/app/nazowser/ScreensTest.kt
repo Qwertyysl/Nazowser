@@ -533,7 +533,11 @@ class ScreensTest {
         ui.onNode(hasContentDescription("${Tabs.list.size} tabs")).performClick()
         ui.onNodeWithContentDescription("Playing").assertExists()
         shot("tabs")
-        // Paused: nothing to be heard from it.
+        // Muted, then paused: nothing to be heard from it.
+        ui.runOnUiThread { Tabs.list.first { it.media != null }.run { media = media!!.copy(loud = false) } }
+        ui.onNodeWithContentDescription("Playing").assertDoesNotExist()
+        ui.runOnUiThread { Tabs.list.first { it.media != null }.run { media = media!!.copy(loud = true) } }
+        ui.onNodeWithContentDescription("Playing").assertExists()
         ui.runOnUiThread { Tabs.list.first { it.media != null }.run { media = media!!.copy(playing = false) } }
         ui.onNodeWithContentDescription("Playing").assertDoesNotExist()
         ui.onAllNodesWithText("Home").onFirst().performClick()
