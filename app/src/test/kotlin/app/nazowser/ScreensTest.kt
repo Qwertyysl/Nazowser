@@ -437,6 +437,25 @@ class ScreensTest {
         ui.runOnIdle { Tabs.closeAll() }
     }
 
+    /** On a narrow phone, with letters as they come and at their largest. */
+    @Test fun speeds() {
+        for ((i, letters) in listOf(1f, 1.3f, 2f).withIndex()) {
+            ui.runOnUiThread {
+                ui.activity.setContent {
+                    val d = androidx.compose.ui.platform.LocalDensity.current
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, letters)) {
+                        NazoTheme(Settings.now) { Surface(Modifier.width(288.dp)) { app.nazowser.ui.Speeds(88_800_000, 99_800_000, androidx.compose.material3.MaterialTheme.typography.headlineMedium, 26.dp) } }
+                    }
+                }
+            }
+            shot("speeds-$i")
+            for (text in listOf("88.8\u00a0MB/s", "99.8\u00a0MB/s")) {
+                val box = ui.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+                assertTrue("$text at $letters", box.boundsInRoot.width >= box.size.width && box.boundsInRoot.right <= 288 * 2)
+            }
+        }
+    }
+
     @Test fun downloads() {
         FakeMedia.install()
         val files = SlowServer(1_500_000)

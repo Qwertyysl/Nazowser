@@ -6,9 +6,11 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 
 - **Sekat iklan dan penjejak** dengan enjin [adblock-rust](https://github.com/brave/adblock-rust) dan senarai uBlock Origin, EasyList, EasyPrivacy dan ABPindo. Jumlah yang disekat ditunjuk untuk setiap laman dan keseluruhan.
 - **YouTube**: iklan dibuang, intro / penaja dilangkau (data [SponsorBlock](https://sponsor.ajay.app)), audio terus main bila browser ditutup dari senarai app.
-- **Muat turun** 1 hingga 16 sambungan, kelajuan asal + tambahan booster ditunjuk secara langsung, sambung semula sendiri bila rangkaian putus.
+- **Muat turun** 1 hingga 16 sambungan, kelajuan asal + tambahan booster ditunjuk secara langsung, sambung semula sendiri bila rangkaian putus. Bila siap, tempohnya ditunjuk dengan butang Open.
 - **DNS** sendiri (DoH, DoT atau biasa) dengan bacaan ms secara langsung; yang paling laju di atas.
-- **Penjimat data**: gambar dikecilkan ikut skrin, kualiti video dihadkan.
+- **Penjimat data** (ikon daun, berasingan daripada sekatan iklan): gambar dikecilkan, kualiti video dihadkan. Mampatan semua gambar dan ikon melalui [wsrv.nl](https://wsrv.nl) adalah pilihan dan ditutup sehingga dipersetujui; servis itu nampak alamat gambar dan IP, tanpa cookie atau alamat laman. Laman yang dilog masuk dan rangkaian sendiri tak dihantar.
+- **Tab di belakang kekal hidup**: 2 hingga 12 tab disimpan dalam memori ikut RAM telefon.
+- **Bahasa**: English secara lalai, Melayu dalam Settings › General and language.
 - **Sistem kerja web**: papan nombor untuk medan kuantiti dan harga dengan butang tukar 123 / ABC, kod daripada scanner masuk tanpa diubah, teks yang selalu ditaip di satu ruang dicadangkan di situ, borang yang memulangkan fail, cetak atau simpan PDF, popup sebagai tetingkap terapung di atas laman asal, dialog laman ikut rupa app, dan mesej yang jelas bila pelayan hantar halaman kosong.
 - **Kalkulator** terapung yang ditarik dari tepi, dengan formula sendiri seperti `untung = jual - kos`; jawapan boleh diisi terus ke laman.
 - **Statistik**: apa dan berapa banyak yang disekat, data gambar dan masa video yang dijimatkan, dengan graf 7, 30 dan 90 hari. Disimpan dalam telefon sahaja.

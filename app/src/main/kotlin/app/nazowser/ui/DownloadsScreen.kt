@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -264,11 +266,13 @@ private fun rate(perSecond: Long): AnnotatedString {
 
 /** "3 MB/s + ⚡ 9 MB/s": the connection's own speed, and what the booster adds. */
 @Composable
-private fun Speeds(base: Long, more: Long, style: TextStyle, bolt: Dp, modifier: Modifier = Modifier) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun Speeds(base: Long, more: Long, style: TextStyle, bolt: Dp, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
-    Row(modifier.semantics(mergeDescendants = true) { contentDescription = tr("Own speed ${speed(base)}, booster adds ${speed(more)}", "Kelajuan asal ${speed(base)}, booster tambah ${speed(more)}") }, verticalAlignment = Alignment.CenterVertically) {
+    // With large letters the booster takes a line of its own, rather than losing its unit.
+    FlowRow(modifier.semantics(mergeDescendants = true) { contentDescription = tr("Own speed ${speed(base)}, booster adds ${speed(more)}", "Kelajuan asal ${speed(base)}, booster tambah ${speed(more)}") }) {
         Text(rate(base), style = style, maxLines = 1, softWrap = false)
-        if (more > 0) {
+        if (more > 0) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(" + ", style = style, color = c.boost)
             Icon(Icons.Bolt, null, Modifier.size(bolt), tint = c.boost)
             Text(rate(more), style = style, color = c.boost, maxLines = 1, softWrap = false)
