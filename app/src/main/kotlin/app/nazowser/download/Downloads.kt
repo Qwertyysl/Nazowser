@@ -1,11 +1,13 @@
 package app.nazowser.download
 
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
@@ -16,6 +18,7 @@ import app.nazowser.core.Db
 import app.nazowser.core.Native
 import app.nazowser.core.Net
 import app.nazowser.core.Settings
+import app.nazowser.core.tr
 import app.nazowser.web.Bridge
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tab
@@ -39,6 +42,8 @@ enum class State { QUEUED, RUNNING, PAUSED, WAITING, DONE, FAILED }
 data class Download(
     val id: Long, val url: String, val name: String, val mime: String, val file: String, val headers: String, val connections: Int,
     val total: Long, val done: Long, val normal: Long, val boosted: Long, val state: State, val error: String?, val time: Long,
+    /** Milliseconds it has been loading, without the pauses. */
+    val took: Long = 0,
     // Live only
     val speed: Long = 0,
     /** The part of `speed` one connection would give alone; the booster adds the rest. */
@@ -67,14 +72,16 @@ object Downloads {
     private var poll: Job? = null
     /** Automatic retries made since data last arrived, by download. */
     private val attempts = HashMap<Long, Int>()
+    /** When those running began to, or went on. */
+    private val since = HashMap<Long, Long>()
 
     fun init(context: Context) {
         app = context
         scope.launch {
-            state.value = Db.query("SELECT id,url,name,mime,file,headers,connections,total,done,normal,boosted,state,error,time FROM downloads ORDER BY id DESC") { c ->
+            state.value = Db.query("SELECT id,url,name,mime,file,headers,connections,total,done,normal,boosted,state,error,time,took FROM downloads ORDER BY id DESC") { c ->
                 Download(
                     c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getInt(6), c.getLong(7), c.getLong(8),
-                    c.getLong(9), c.getLong(10), State.valueOf(c.getString(11)), c.getString(12), c.getLong(13),
+                    c.getLong(9), c.getLong(10), State.valueOf(c.getString(11)), c.getString(12), c.getLong(13), c.getLong(14),
                 ).let { if (it.state == State.RUNNING) it.copy(state = State.PAUSED) else it }
             }
         }
@@ -96,17 +103,29 @@ object Downloads {
         else start(offer, offer.name, Settings.now.connections)
     }
 
+    /** What a file is by its name. Servers often send the type of "any file", or a wrong one. */
+    private fun typeOf(name: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: "application/vnd.android.package-archive".takeIf { name.endsWith(".apk", true) }
+    /** Endings of the program that made the file, not of the file. */
+    private val programs = setOf("php", "asp", "aspx", "jsp", "do", "cgi", "html", "htm")
+
     fun fileName(url: String, disposition: String?, mime: String): String {
         // RFC 5987 names, which URLUtil ignores.
         val extended = disposition?.let { Regex("filename\\*\\s*=\\s*([\\w-]+)'[^']*'([^;]+)", RegexOption.IGNORE_CASE).find(it) }
             ?.let { m -> runCatching { URLDecoder.decode(m.groupValues[2].trim().replace("+", "%2B"), m.groupValues[1]) }.getOrNull() }
-        val name = extended ?: URLUtil.guessFileName(url, disposition, mime.ifEmpty { null })
-        return clean(name)
+        if (extended != null) return clean(extended)
+        // Given the type, Android makes "app.apk" into "app.bin". Its own ending is better.
+        val own = URLUtil.guessFileName(url, disposition, null)
+        val ending = own.substringAfterLast('.', "").lowercase()
+        if (ending !in programs && ending != "bin" && typeOf(own) != null) return clean(own)
+        // "report.php" that is a PDF.
+        val right = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).takeIf { ending in programs && mime != "text/html" }
+        return clean(if (right != null) own.substringBeforeLast('.') + "." + right else URLUtil.guessFileName(url, disposition, mime.ifEmpty { null }))
     }
     fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').take(150).ifEmpty { "download" }
 
     fun start(offer: Offer, name: String, connections: Int) {
-        Prompts.notice.value = Prompts.Notice(clean(name), done = false)
+        Prompts.notice.value = Prompts.Notice(clean(name))
         scope.launch {
             val v = ContentValues().apply {
                 put("url", offer.url); put("name", clean(name)); put("mime", offer.mime); put("file", ""); put("headers", JSONObject(offer.headers).toString())
@@ -126,11 +145,15 @@ object Downloads {
 
     private fun get(id: Long) = state.value.find { it.id == id }
     private fun change(id: Long, store: Boolean = true, f: Download.() -> Download) {
-        state.update { l -> l.map { if (it.id == id) it.f() else it } }
-        val d = get(id) ?: return
+        val old = get(id) ?: return
+        var d = old.f()
+        val now = SystemClock.elapsedRealtime()
+        if (old.state != State.RUNNING && d.state == State.RUNNING) since[id] = now
+        if (old.state == State.RUNNING && d.state != State.RUNNING) d = d.copy(took = d.took + now - (since.remove(id) ?: now))
+        state.update { l -> l.map { if (it.id == id) d else it } }
         if (store) Db.db.update("downloads", ContentValues().apply {
             put("name", d.name); put("mime", d.mime); put("file", d.file); put("total", d.total); put("done", d.done); put("normal", d.normal)
-            put("boosted", d.boosted); put("state", d.state.name); put("error", d.error)
+            put("boosted", d.boosted); put("state", d.state.name); put("error", d.error); put("took", d.took)
         }, "id=?", arrayOf("$id"))
     }
     private fun progress(id: Long) = File(app.filesDir, "parts/$id.json").apply { parentFile?.mkdirs() }
@@ -159,16 +182,16 @@ object Downloads {
             }
             val params = JSONObject().put("url", d.url).put("headers", JSONObject(d.headers)).put("connections", d.connections).put("state", progress(d.id).path)
             val error = Native.startDownload(d.id, fd.detachFd(), params.toString())
-                ?: if (Native.downloadStatus(d.id) == null) "Muat turun tak dapat dimulakan" else null
+                ?: if (Native.downloadStatus(d.id) == null) tr("The download could not start", "Muat turun tak dapat dimulakan") else null
             change(d.id) { copy(file = file, state = if (error == null) State.RUNNING else State.FAILED, error = error) }
         } catch (e: Exception) {
-            change(d.id) { copy(state = State.FAILED, error = "Tak boleh simpan fail: ${e.message}") }
+            change(d.id) { copy(state = State.FAILED, error = tr("Cannot save the file: ${e.message}", "Tak boleh simpan fail: ${e.message}")) }
         }
     }
 
     private fun create(name: String, mime: String): Uri {
-        val type = mime.takeIf { it.contains('/') && it != "application/octet-stream" }
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+        // Android adds an ending of its own to a name that does not fit the type.
+        val type = typeOf(name) ?: mime.takeIf { it.contains('/') && '.' !in name } ?: "application/octet-stream"
         return app.contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, type)
@@ -212,8 +235,7 @@ object Downloads {
                 publish(d.file)
                 Native.removeDownload(d.id)
                 change(d.id) { live.copy(state = State.DONE, speed = 0, active = 0, error = null, total = done, segments = emptyList()) }
-                Prompts.notice.value = Prompts.Notice(live.name, done = true)
-                get(d.id)?.let { DownloadService.finished(it) }
+                get(d.id)?.let { announce(it); DownloadService.finished(it) }
             }
             "paused" -> { change(d.id) { live.copy(state = State.PAUSED, speed = 0, active = 0) } }
             "failed" -> {
@@ -225,6 +247,11 @@ object Downloads {
             }
             else -> change(d.id, store = false) { live }
         }
+    }
+
+    private fun announce(d: Download) {
+        val before = Prompts.notice.value?.takeIf { it.file != null }
+        Prompts.notice.value = Prompts.Notice(d.name, d, if (before != null) before.more + 1 else 0)
     }
 
     private fun wakeWaiting(id: Long? = null) {
@@ -276,6 +303,7 @@ object Downloads {
             if (d.file.isNotEmpty() && (files || d.state != State.DONE)) runCatching { app.contentResolver.delete(Uri.parse(d.file), null, null) }
             Db.db.delete("downloads", "id=?", arrayOf("${d.id}"))
             attempts.remove(d.id)
+            since.remove(d.id)
         }
         state.update { l -> l.filter { it.id !in ids } }
         pump()
@@ -298,7 +326,17 @@ object Downloads {
     }
     fun undoRemove() { emptying?.cancel(); trash.value = null }
 
-    fun open(d: Download): Boolean = view(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(d.file), app.contentResolver.getType(Uri.parse(d.file)) ?: d.mime))
+    private fun opening(d: Download): Intent {
+        val uri = Uri.parse(d.file)
+        // Files kept before as ".bin" still have their address to tell what they are.
+        val type = typeOf(d.name)?.takeIf { it != "application/octet-stream" } ?: typeOf(d.url.substringBefore('?').substringAfterLast('/'))
+            ?: runCatching { app.contentResolver.getType(uri) }.getOrNull() ?: d.mime
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    /** There is an app for it. */
+    fun canOpen(d: Download) = d.state == State.DONE && d.file.isNotEmpty() && opening(d).resolveActivity(app.packageManager) != null
+    fun open(d: Download) { if (!view(opening(d))) Prompts.message.value = tr("No app can open this file", "Tiada app untuk buka fail ini") }
+    fun openLater(d: Download): PendingIntent = PendingIntent.getActivity(app, 1000 + d.id.toInt(), opening(d), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     fun share(items: List<Download>): Boolean {
         val uris = ArrayList(items.filter { it.state == State.DONE }.map { Uri.parse(it.file) })
         if (uris.isEmpty()) return false
@@ -321,7 +359,7 @@ object Downloads {
 
     // ---- Files a page made itself ----------------------------------------
 
-    private class Blob(val uri: Uri, val name: String, val mime: String, var size: Long = 0)
+    private class Blob(val uri: Uri, val name: String, val mime: String, var size: Long = 0, val start: Long = SystemClock.elapsedRealtime())
     private val blobs = HashMap<String, Blob>()
 
     private fun startBlob(url: String, mime: String, tab: Tab?) {
@@ -335,7 +373,7 @@ object Downloads {
     fun fromForm(bridge: Bridge, url: String, disposition: String?, mime: String?) {
         val type = mime?.substringBefore(';')?.trim().orEmpty()
         val name = fileName(url, disposition, type)
-        Prompts.notice.value = Prompts.Notice(name, done = false)
+        Prompts.notice.value = Prompts.Notice(name)
         fromPage(name, type) { token -> bridge.resend(JSONObject().put("t", "resend").put("token", token).toString()) }
     }
 
@@ -358,8 +396,8 @@ object Downloads {
             if (m.optBoolean("failed")) {
                 blobs.remove(token)
                 app.contentResolver.delete(b.uri, null, null)
-                Prompts.message.value = "Fail itu tak dapat disimpan"
-            } else if (m.optBoolean("last")) { blobs.remove(token); keep(b.uri, b.name, b.mime, b.size) }
+                Prompts.message.value = tr("That file could not be saved", "Fail itu tak dapat disimpan")
+            } else if (m.optBoolean("last")) { blobs.remove(token); keep(b.uri, b.name, b.mime, b.size, SystemClock.elapsedRealtime() - b.start) }
         }
     }
 
@@ -376,14 +414,15 @@ object Downloads {
         }
     }
 
-    private fun keep(uri: Uri, name: String, mime: String, size: Long) {
+    private fun keep(uri: Uri, name: String, mime: String, size: Long, took: Long = 0) {
         publish(uri.toString())
         val v = ContentValues().apply {
             put("url", ""); put("name", name); put("mime", mime); put("file", uri.toString()); put("headers", "{}"); put("connections", 1)
-            put("total", size); put("done", size); put("normal", 0); put("boosted", 0); put("state", State.DONE.name); put("time", System.currentTimeMillis())
+            put("total", size); put("done", size); put("normal", 0); put("boosted", 0); put("state", State.DONE.name); put("time", System.currentTimeMillis()); put("took", took)
         }
         val id = Db.db.insert("downloads", null, v)
-        state.update { listOf(Download(id, "", name, mime, uri.toString(), "{}", 1, size, size, 0, 0, State.DONE, null, v.getAsLong("time"))) + it }
-        Prompts.notice.value = Prompts.Notice(name, done = true)
+        val d = Download(id, "", name, mime, uri.toString(), "{}", 1, size, size, 0, 0, State.DONE, null, v.getAsLong("time"), took)
+        state.update { listOf(d) + it }
+        announce(d)
     }
 }

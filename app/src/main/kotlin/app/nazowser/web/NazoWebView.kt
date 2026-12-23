@@ -43,6 +43,7 @@ import app.nazowser.core.Native
 import app.nazowser.core.Saver
 import app.nazowser.core.Settings
 import app.nazowser.core.Stats
+import app.nazowser.core.tr
 import app.nazowser.download.Downloads
 import app.nazowser.media.PlaybackService
 import org.json.JSONObject
@@ -105,8 +106,8 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         if (sender != null) Downloads.fromForm(sender.bridge, url, disposition, mime)
         // Asking without the form could bring another file under the right name.
         else if (tab.sent == url) Prompts.message.value =
-            if (scriptsSupported) "Fail daripada borang ini tak dapat diambil. Buka semula laman itu dan cuba lagi."
-            else "Fail ini perlukan Android System WebView yang baru. Kemas kini di Play Store."
+            if (scriptsSupported) tr("The file from this form could not be fetched. Open the page again and retry.", "Fail daripada borang ini tak dapat diambil. Buka semula laman itu dan cuba lagi.")
+            else tr("This file needs a newer Android System WebView. Update it in the Play Store.", "Fail ini perlukan Android System WebView yang baru. Kemas kini di Play Store.")
         else Downloads.request(url, agent, disposition, mime, length, opener ?: tab)
         if (opener != null && !url.startsWith("blob:")) Tabs.close(tab, undo = false)
         // The address was the file itself: there is no page to go back to.
@@ -200,7 +201,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         val config = JSONObject()
             .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
             .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
-            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("late", !scriptsSupported)
+            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("malay", p.language == app.nazowser.core.Language.MALAY).put("late", !scriptsSupported)
         return App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
     }
 
@@ -392,11 +393,11 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.canForward = view.canGoForward()
         if (tab.error == null) {
             if (tab.status >= 400) tab.error = serverError()
-            else if (tab.retried != tab.page) tab.error = "Laman ini tak dapat dimuat."
+            else if (tab.retried != tab.page) tab.error = tr("This page could not be loaded.", "Laman ini tak dapat dimuat.")
         }
         return true
     }
-    private fun serverError() = "Pelayan laman ini ada masalah (ralat ${tab.status}) dan tak hantar apa-apa."
+    private fun serverError() = tr("This site's server has a problem (error ${tab.status}) and sent nothing.", "Pelayan laman ini ada masalah (ralat ${tab.status}) dan tak hantar apa-apa.")
 
     override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
         if (failed(view, url)) return
@@ -437,7 +438,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         // Servers that fail often answer with nothing at all. Say so.
         if (url.startsWith("http")) view.evaluateJavascript("(() => { const b = document.body; return !document.scripts.length && (!b || !b.childElementCount && !b.textContent.trim()); })()") {
             if (it == "true" && tab.error == null && !tab.loading && tab.url == url) {
-                tab.error = if (tab.status >= 400) serverError() else "Pelayan hantar halaman kosong."
+                tab.error = if (tab.status >= 400) serverError() else tr("The server sent an empty page.", "Pelayan hantar halaman kosong.")
             }
         }
     }
@@ -466,10 +467,10 @@ private class Client(private val tab: Tab) : WebViewClient() {
         handler.cancel()
         if (hostOf(error.url) != hostOf(tab.page)) return
         tab.error = when (error.primaryError) {
-            SslError.SSL_EXPIRED -> "Sijil keselamatan laman ini dah tamat tempoh."
-            SslError.SSL_NOTYETVALID, SslError.SSL_DATE_INVALID -> "Sijil keselamatan laman ini tak sah pada tarikh ini. Semak jam telefon."
-            SslError.SSL_IDMISMATCH -> "Sijil keselamatan ini milik laman lain."
-            else -> "Sijil keselamatan laman ini tak dipercayai."
+            SslError.SSL_EXPIRED -> tr("This site's security certificate has expired.", "Sijil keselamatan laman ini dah tamat tempoh.")
+            SslError.SSL_NOTYETVALID, SslError.SSL_DATE_INVALID -> tr("This site's security certificate is not valid on this date. Check the phone's clock.", "Sijil keselamatan laman ini tak sah pada tarikh ini. Semak jam telefon.")
+            SslError.SSL_IDMISMATCH -> tr("This security certificate belongs to another site.", "Sijil keselamatan ini milik laman lain.")
+            else -> tr("This site's security certificate is not trusted.", "Sijil keselamatan laman ini tak dipercayai.")
         }
         tab.loading = false
     }
@@ -497,7 +498,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         // is their link.
         val windows = Tabs.list.filter { it.floating }
         if (windows.isNotEmpty()) {
-            if (Tabs.current in windows) Prompts.message.value = "Tetingkap ditutup kerana memori telefon penuh"
+            if (Tabs.current in windows) Prompts.message.value = tr("The window was closed because the phone is out of memory", "Tetingkap ditutup kerana memori telefon penuh")
             windows.forEach { Tabs.close(it, undo = false) }
         }
         PlaybackService.sync()
@@ -506,7 +507,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         // Out of sight it is just Android making room; it loads on return.
         if (t.home || !Tabs.visible) return true
         val now = SystemClock.elapsedRealtime()
-        if (now - lastCrash < 120_000) t.error = "Laman ini terhenti beberapa kali."
+        if (now - lastCrash < 120_000) t.error = tr("This page stopped several times.", "Laman ini terhenti beberapa kali.")
         lastCrash = now
         Tabs.sync()
         return true

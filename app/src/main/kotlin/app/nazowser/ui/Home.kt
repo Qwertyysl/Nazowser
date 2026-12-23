@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -77,6 +79,8 @@ import app.nazowser.core.Dial
 import app.nazowser.core.Native
 import app.nazowser.core.Prefs
 import app.nazowser.core.Settings
+import app.nazowser.core.Stats
+import app.nazowser.core.tr
 import app.nazowser.web.Blocker
 import app.nazowser.web.hostOf
 import kotlinx.coroutines.Dispatchers
@@ -90,9 +94,11 @@ private val palette = listOf(0xFFE53935, 0xFFF4511E, 0xFFFB8C00, 0xFF43A047, 0xF
 fun dialColor(url: String) = palette[Math.floorMod(hostOf(url).hashCode(), palette.size)]
 
 @Composable
-fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -> Unit) {
+fun Home(p: Prefs, onStats: (Boolean) -> Unit, onOpen: (String) -> Unit) {
     val dials by Db.dials.collectAsState()
     val blocked by Blocker.total.collectAsState()
+    val saved by Stats.savedTotal.collectAsState()
+    LaunchedEffect(Unit) { Stats.countSaved() }
     var editing by rememberSaveable { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<Dial?>(null) }
     val state = rememberLazyGridState()
@@ -152,35 +158,25 @@ fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -
         state, PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item("head", span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Image(painterResource(R.drawable.ic_launcher_foreground), "Nazowser", Modifier.size(150.dp).height(110.dp), contentScale = ContentScale.Crop)
-                Surface(
-                    onSearch, Modifier.fillMaxWidth().height(60.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(14.dp))
-                        Text("Cari atau taip alamat", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    val c = MaterialTheme.colorScheme
+                    Fact(Icons.Shield, number(blocked), tr("ads blocked", "iklan disekat"), c.primary) { onStats(false) }
+                    Fact(Icons.Leaf, size(saved), tr("data saved", "data dijimat"), c.eco) { onStats(true) }
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).height(40.dp).clip(CircleShape).clickable(onClickLabel = "Lihat statistik", onClick = onStats).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Shield, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
-                    Text("${number(blocked)} iklan & penjejak disekat", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Icon(Icons.Chart, null, Modifier.padding(start = 8.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    if (editing) FilledTonalButton({ editing = false }) { Text("Siap") }
-                    else TextButton({ editing = true }) { Text("Ubah") }
+                Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+                    if (editing) FilledTonalButton({ editing = false }) { Text(tr("Done", "Siap")) }
+                    else TextButton({ editing = true }) { Text(tr("Edit", "Ubah")) }
                 }
             }
         }
         if (makeDefault != null && !declined) item("default", span = { GridItemSpan(maxLineSpan) }) {
             Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.secondaryContainer) {
                 Row(Modifier.padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Buka pautan dari semua app di sini", Modifier.weight(1f).padding(vertical = 14.dp), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(makeDefault) { Text("Tetapkan") }
-                    Action(Icons.Close, "Tak perlu") { declined = true; Settings.mark("declinedDefault", 1) }
+                    Text(tr("Open links from all apps here", "Buka pautan dari semua app di sini"), Modifier.weight(1f).padding(vertical = 14.dp), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(makeDefault) { Text(tr("Set", "Tetapkan")) }
+                    Action(Icons.Close, tr("No thanks", "Tak perlu")) { declined = true; Settings.mark("declinedDefault", 1) }
                 }
             }
         }
@@ -197,7 +193,7 @@ fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -
             ) { SiteIcon(d.url, d.title, p.dialSize.dp, if (d.color != 0) d.color else dialColor(d.url)) }
         }
         item("add") {
-            Tile(p.dialSize.dp, "Tambah", false, onRemove = {}, onClick = { dialog = Dial(0, "", "", 0) }) {
+            Tile(p.dialSize.dp, tr("Add", "Tambah"), false, onRemove = {}, onClick = { dialog = Dial(0, "", "", 0) }) {
                 Box(
                     Modifier.fillMaxSize().border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28)),
                     contentAlignment = Alignment.Center,
@@ -208,18 +204,31 @@ fun Home(p: Prefs, onSearch: () -> Unit, onStats: () -> Unit, onOpen: (String) -
     dialog?.let { d -> DialDialog(d) { dialog = null } }
 }
 
+/** A number that opens its graph. */
+@Composable
+private fun RowScope.Fact(icon: ImageVector, value: String, about: String, color: Color, onClick: () -> Unit) =
+    Surface(onClick, Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = color.copy(alpha = .1f)) {
+        Row(Modifier.padding(14.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(24.dp), tint = color)
+            Column {
+                Text(value, maxLines = 1, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(about, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
 @Composable
 private fun Tile(dp: Int, label: String, editing: Boolean, modifier: Modifier = Modifier, onRemove: () -> Unit, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(24.dp)).clickable(onClickLabel = if (editing) "Ubah" else "Buka", onClick = onClick).padding(vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(24.dp)).clickable(onClickLabel = if (editing) tr("Edit", "Ubah") else tr("Open", "Buka"), onClick = onClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(dp.dp)) {
             icon()
             androidx.compose.animation.AnimatedVisibility(editing, Modifier.align(Alignment.TopEnd)) {
                 Box(
-                    Modifier.size(30.dp).clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer).clickable(onClickLabel = "Buang $label", onClick = onRemove)
-                        .semantics { contentDescription = "Buang $label" },
+                    Modifier.size(30.dp).clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer).clickable(onClickLabel = tr("Remove $label", "Buang $label"), onClick = onRemove)
+                        .semantics { contentDescription = tr("Remove $label", "Buang $label") },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Close, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer) }
             }
@@ -276,23 +285,23 @@ fun DialDialog(d: Dial, onClose: () -> Unit) {
                 val address = asAddress(url) ?: "https://${url.trim()}"
                 Db.saveDial(d.copy(title = title.trim().ifEmpty { hostOf(address).removePrefix("www.") }, url = address, color = if (color != 0) color else dialColor(address)))
                 onClose()
-            }, enabled = url.isNotBlank()) { Text("Simpan") }
+            }, enabled = url.isNotBlank()) { Text(tr("Save", "Simpan")) }
         },
         dismissButton = {
-            if (d.id != 0L) TextButton({ Db.removeDial(d.id); onClose() }) { Text("Buang") }
-            TextButton(onClose) { Text("Batal") }
+            if (d.id != 0L) TextButton({ Db.removeDial(d.id); onClose() }) { Text(tr("Remove", "Buang")) }
+            TextButton(onClose) { Text(tr("Cancel", "Batal")) }
         },
-        title = { Text(if (d.id == 0L) "Tambah dail" else "Ubah dail") },
+        title = { Text(if (d.id == 0L) tr("Add dial", "Tambah dail") else tr("Edit dial", "Ubah dail")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Alamat") }, placeholder = { Text("contoh.com") }, singleLine = true)
-                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Nama") }, singleLine = true)
+                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text(tr("Address", "Alamat")) }, placeholder = { Text("contoh.com") }, singleLine = true)
+                OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text(tr("Name", "Nama")) }, singleLine = true)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     palette.forEachIndexed { i, c ->
                         Box(
-                            Modifier.size(36.dp).clip(CircleShape).background(Color(c)).clickable { color = c }.semantics { contentDescription = "Warna ${i + 1}" },
+                            Modifier.size(36.dp).clip(CircleShape).background(Color(c)).clickable { color = c }.semantics { contentDescription = tr("Colour ${i + 1}", "Warna ${i + 1}") },
                             contentAlignment = Alignment.Center,
-                        ) { if (c == color) Icon(Icons.Check, "Dipilih", tint = Color.White) }
+                        ) { if (c == color) Icon(Icons.Check, tr("Selected", "Dipilih"), tint = Color.White) }
                     }
                 }
             }

@@ -72,7 +72,7 @@
         host.style.left = `${v.offsetLeft + v.width - 60 * s}px`;
         host.style.top = `${v.offsetTop + v.height - 44 * s}px`;
     };
-    const caption = mode => { button.textContent = mode === 'text' ? '123' : 'ABC'; button.setAttribute('aria-label', mode === 'text' ? 'Papan nombor' : 'Papan huruf'); };
+    const caption = mode => { button.textContent = mode === 'text' ? '123' : 'ABC'; button.setAttribute('aria-label', mode === 'text' ? (config.malay ? 'Papan nombor' : 'Number pad') : config.malay ? 'Papan huruf' : 'Letters'); };
     const swap = ev => {
         // Without this the field would lose the focus, and the keyboard with it.
         ev.preventDefault();
@@ -150,6 +150,13 @@
         if (/^\d{9,}$/.test(digits)) return false;
         return !(/\d/.test(value) && (e.maxLength === 1 || exact(e)));
     };
+
+    // Pictures of a site the user signs in to are nobody else's business.
+    if (port) window.addEventListener('input', function told(e) {
+        if (!e.isTrusted || e.target?.type !== 'password') return;
+        window.removeEventListener('input', told, true);
+        port.postMessage('{"t":"secret"}');
+    }, true);
 
     if (port && config.usual) {
         let now = null, count = 0;

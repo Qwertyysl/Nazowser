@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Db
 import app.nazowser.core.Page
+import app.nazowser.core.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -42,18 +43,18 @@ fun LibraryScreen(start: Int, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val bookmarks by Db.bookmarks.collectAsState()
     LaunchedEffect(search) { history = withContext(Dispatchers.IO) { Db.history(search) } }
     val list = if (tab == 1) history else bookmarks.filter { search.isBlank() || it.title.contains(search, true) || it.url.contains(search, true) }
-    Scaffold(topBar = { Bar("Pustaka", onBack) }) { inner ->
+    Scaffold(topBar = { Bar(tr("Library", "Pustaka"), onBack) }) { inner ->
         Column(Modifier.padding(inner)) {
             PrimaryTabRow(tab) {
-                Tab(tab == 0, { tab = 0 }, text = { Text("Penanda") })
-                Tab(tab == 1, { tab = 1 }, text = { Text("Sejarah") })
+                Tab(tab == 0, { tab = 0 }, text = { Text(tr("Bookmarks", "Penanda")) })
+                Tab(tab == 1, { tab = 1 }, text = { Text(tr("History", "Sejarah")) })
             }
-            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(16.dp, 12.dp), placeholder = { Text("Cari") }, singleLine = true, shape = androidx.compose.foundation.shape.CircleShape)
+            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(16.dp, 12.dp), placeholder = { Text(tr("Search", "Cari")) }, singleLine = true, shape = androidx.compose.foundation.shape.CircleShape)
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
-                if (list.isEmpty()) item { Text(if (tab == 0) "Belum ada penanda" else "Tiada sejarah", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (list.isEmpty()) item { Text(if (tab == 0) tr("No bookmarks yet", "Belum ada penanda") else tr("No history", "Tiada sejarah"), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(list, key = { it.url }) { p ->
                     PageRow(p, if (tab == 1) ago(p.time) else null, Modifier.animateItem(), onOpen) {
-                        Action(Icons.Close, "Buang ${p.title}") {
+                        Action(Icons.Close, tr("Remove ${p.title}", "Buang ${p.title}")) {
                             if (tab == 0) Db.unbookmark(p.url) else { Db.forget(p.url); history = history - p }
                         }
                     }

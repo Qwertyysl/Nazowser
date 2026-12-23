@@ -44,8 +44,11 @@ object Tabs {
     /** The tab closed last, for "undo". */
     var closed by mutableStateOf<Pair<Int, Tab>?>(null)
 
-    /** Pages kept in memory at once, by how much the device has. */
-    private var liveLimit = 3
+    /** Pages kept in memory behind the one on screen, by how much the device has. */
+    private var idleLimit = 3
+    private lateinit var system: ActivityManager
+    /** Android is about to stop apps to get memory. */
+    private val short get() = ActivityManager.MemoryInfo().also(system::getMemoryInfo).run { lowMemory || availMem < threshold * 5 / 4 }
     /** Set up with the first page, as it starts the engine. */
     private val workers by lazy { watchServiceWorkers() }
     private var nextId = 1L
@@ -62,8 +65,9 @@ object Tabs {
 
     fun init(app: App) {
         this.app = app
-        val memory = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        liveLimit = when (memory.totalMem shr 30) { in 0..2 -> 1; in 3..4 -> 2; in 5..7 -> 3; else -> 5 }
+        system = app.getSystemService(ActivityManager::class.java)
+        // Android counts less than what is sold: a phone "with 4 GB" has some 3.6.
+        idleLimit = when ((ActivityManager.MemoryInfo().also(system::getMemoryInfo).totalMem shr 30).toInt()) { in 0..1 -> 2; 2 -> 3; in 3..4 -> 5; in 5..7 -> 8; else -> 12 }
         val saved = Db.tabs()
         list += saved.map { Tab(it.id, it.url, it.title) }
         nextId = (saved.maxOfOrNull { it.id } ?: 0) + 1
@@ -224,17 +228,22 @@ object Tabs {
         if (playing == null) PlaybackService.sync()
     }
 
-    private fun limit(keep: Int = liveLimit) {
+    private fun limit(keep: Int = if (short) 1 else idleLimit) {
         // A page that opened a window still talks to it, and gives a new one
         // its contents: without that it would stay blank.
         val openers = list.mapNotNull { t -> t.opener.takeIf { t.view != null || t == current } }
         val idle = list.filter { it.view != null && it.media?.playing != true && it !in openers && it !in front && !it.written }.sortedByDescending { it.lastUsed }
-        idle.drop((keep - 1).coerceAtLeast(0)).forEach(::sleep)
+        idle.drop(keep).forEach(::sleep)
     }
 
     fun trim(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) limit(1)
-        else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) limit(2)
+        // Leaving the screen is no reason to drop pages: people switch apps all day.
+        when {
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> limit()
+            level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> limit(0)
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> limit(if (short) 0 else idleLimit / 2)
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> limit(1)
+        }
     }
 
     // ---- Activity -------------------------------------------------------

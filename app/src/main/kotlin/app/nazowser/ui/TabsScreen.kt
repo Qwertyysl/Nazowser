@@ -46,6 +46,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.nazowser.core.count
+import app.nazowser.core.tr
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
 import app.nazowser.web.hostOf
@@ -54,12 +56,12 @@ import app.nazowser.web.hostOf
 fun TabsScreen(onBack: () -> Unit) {
     val state = rememberLazyGridState((Tabs.list.indexOf(Tabs.current)).coerceAtLeast(0))
     var asking by remember { mutableStateOf(false) }
-    if (asking) AskDialog("${Tabs.list.size} tab akan ditutup.", "Tutup semua tab?", "Tutup", "Batal") { yes -> asking = false; if (yes) { Tabs.closeAll(); onBack() } }
+    if (asking) AskDialog(tr("${Tabs.list.size} tabs will be closed.", "${Tabs.list.size} tab akan ditutup."), tr("Close all tabs?", "Tutup semua tab?"), tr("Close", "Tutup"), tr("Cancel", "Batal")) { yes -> asking = false; if (yes) { Tabs.closeAll(); onBack() } }
     Scaffold(
         topBar = {
-            Bar("${Tabs.list.size} tab", onBack) {
-                Action(Icons.Delete, "Tutup semua") { asking = true }
-                Action(Icons.Add, "Tab baru") { Tabs.open(); onBack() }
+            Bar(count(Tabs.list.size, "tab", "tab"), onBack) {
+                Action(Icons.Delete, tr("Close all", "Tutup semua")) { asking = true }
+                Action(Icons.Add, tr("New tab", "Tab baru")) { Tabs.open(); onBack() }
             }
         },
     ) { inner ->
@@ -74,7 +76,7 @@ fun TabsScreen(onBack: () -> Unit) {
 
 @Composable
 private fun Mark(t: Tab, dp: Int) {
-    if (t.media?.playing == true) Icon(Icons.Play, "Sedang main", Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.primary)
+    if (t.media?.playing == true) Icon(Icons.Play, tr("Playing", "Sedang main"), Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.primary)
     else if (t.home) Icon(Icons.Home, null, Modifier.size(dp.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     else SiteIcon(t.url, hostOf(t.url).removePrefix("www."), dp)
 }
@@ -92,7 +94,7 @@ private fun TabRow(t: Tab, modifier: Modifier, onClick: () -> Unit) {
             Text(t.shownTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             if (!t.home) Text(hostOf(t.url).removePrefix("www."), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
         }
-        IconButton({ Tabs.close(t) }) { Icon(Icons.Close, "Tutup ${t.shownTitle}", Modifier.size(18.dp), tint = c.onSurfaceVariant) }
+        IconButton({ Tabs.close(t) }) { Icon(Icons.Close, tr("Close ${t.shownTitle}", "Tutup ${t.shownTitle}"), Modifier.size(18.dp), tint = c.onSurfaceVariant) }
     }
 }
 
@@ -116,11 +118,11 @@ fun Strip() {
                     Text(t.shownTitle, Modifier.weight(1f, fill = false).padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     // Only here, so that choosing a tab never closes it.
                     if (here) Box(
-                        Modifier.padding(start = 2.dp).size(32.dp).clip(CircleShape).clickable { Tabs.close(t) }.semantics { contentDescription = "Tutup ${t.shownTitle}" }, contentAlignment = Alignment.Center,
+                        Modifier.padding(start = 2.dp).size(32.dp).clip(CircleShape).clickable { Tabs.close(t) }.semantics { contentDescription = tr("Close ${t.shownTitle}", "Tutup ${t.shownTitle}") }, contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Close, null, Modifier.size(14.dp)) }
                 }
             }
         }
-        IconButton({ Tabs.open() }, Modifier.size(40.dp, 36.dp)) { Icon(Icons.Add, "Tab baru", Modifier.size(20.dp)) }
+        IconButton({ Tabs.open() }, Modifier.size(40.dp, 36.dp)) { Icon(Icons.Add, tr("New tab", "Tab baru"), Modifier.size(20.dp)) }
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -101,31 +102,31 @@ class ScreensTest {
     }
 
     @Test fun settings() {
-        menu("Tetapan")
+        menu("Settings")
         shot("settings")
-        ui.onNodeWithText("Rupa").performClick()
-        ui.onNodeWithText("Gelap").performClick()
+        ui.onNodeWithText("Look").performClick()
+        ui.onNodeWithText("Dark").performClick()
         assertEquals(Theme.DARK, Settings.now.theme)
         shot("settings-1")
         // Every part opens, and "back" leads to the list and only then out.
         SettingsPart.entries.drop(1).forEachIndexed { i, part ->
-            ui.onNodeWithContentDescription("Kembali").performClick()
+            ui.onNodeWithContentDescription("Back").performClick()
             ui.onNodeWithText(part.title).performScrollTo().performClick()
             shot("settings-${i + 2}")
         }
-        ui.onNodeWithText("Padam data pelayaran").assertExists()
+        ui.onNodeWithText("Clear browsing data").assertExists()
         assertEquals(Start.CONTINUE, Settings.now.start)
-        ui.onNodeWithText("Laman utama").performClick()
+        ui.onNodeWithText("Home").performClick()
         assertEquals(Start.HOME, Settings.now.start)
         shot("settings-start")
         Settings.update { copy(start = Start.CONTINUE) }
-        ui.onNodeWithContentDescription("Kembali").performClick()
-        ui.onNodeWithText("Bar dan tab").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Bar and tabs").performClick()
         ui.onNodeWithText("Aurora").performClick()
         assertEquals(Loading.AURORA, Settings.now.loading)
         Settings.update { copy(theme = Theme.SYSTEM, loading = Loading.FADE) }
-        ui.onNodeWithContentDescription("Kembali").performClick()
-        ui.onNodeWithContentDescription("Kembali").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("YouTube").assertExists()
     }
 
@@ -154,7 +155,7 @@ class ScreensTest {
             val dir = File(System.getProperty("nazo.shots")!!, if (theme == Theme.DARK) "loading-dark" else "loading").apply { deleteRecursively(); mkdirs() }
             for (i in 0 until (PREVIEW * 20).toInt()) {
                 ui.runOnIdle { time = i / 20f }
-                File(dir, "%03d.png".format(i)).outputStream().use { ui.onNodeWithText("Pudar").onParent().onParent().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                File(dir, "%03d.png".format(i)).outputStream().use { ui.onNodeWithText("Fade").onParent().onParent().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
         }
     }
@@ -170,7 +171,7 @@ class ScreensTest {
         var answer: String? = "?"
         ui.runOnIdle { Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.CONFIRM, "Simpan pesanan ini?", "") { answer = it }) }
         shot("window-confirm")
-        ui.onNodeWithText("Batal").performClick()
+        ui.onNodeWithText("Cancel").performClick()
         ui.runOnIdle { assertEquals(null, answer) }
         // Left open when its window goes: the page must not hang on it.
         ui.runOnIdle { answer = "?"; Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.ALERT, "Siap", "") { answer = it }) }
@@ -221,12 +222,104 @@ class ScreensTest {
 
     @Test fun downloadNotice() {
         ui.mainClock.autoAdvance = false
-        ui.runOnUiThread { Prompts.notice.value = Prompts.Notice("Laporan stok Disember.pdf", done = false) }
+        ui.runOnUiThread { Prompts.notice.value = Prompts.Notice("Laporan stok Disember.pdf") }
         for (i in 1..4) { ui.mainClock.advanceTimeBy(200); File(System.getProperty("nazo.shots")!!, "fly-$i.png").outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) } }
         ui.mainClock.autoAdvance = true
-        ui.onNodeWithText("Lihat").performClick()
-        ui.onNodeWithText("Muat turun").assertExists()
-        ui.onNodeWithContentDescription("Kembali").assertExists()
+        ui.onNodeWithText("View").performClick()
+        ui.onNodeWithText("Downloads").assertExists()
+        ui.onNodeWithContentDescription("Back").performClick()
+
+        // Done: stays, says how long it took, and offers to open what an app can open.
+        val apps = org.robolectric.Shadows.shadowOf(App.it.packageManager)
+        val viewer = android.content.ComponentName("app.viewer", "app.viewer.View")
+        apps.addActivityIfNotPresent(viewer)
+        apps.addIntentFilterForActivity(viewer, android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply { addCategory("android.intent.category.DEFAULT"); addDataScheme("content"); addDataType("application/vnd.android.package-archive") })
+        fun done(name: String, took: Long) = Prompts.Notice(name, app.nazowser.download.Download(900, "https://a.example/$name", name, "application/octet-stream", "content://media/external/downloads/900", "{}", 16, 6_657_852, 6_657_852, 0, 0, State.DONE, null, 0, took))
+        ui.runOnUiThread { Prompts.notice.value = done("nazowser-arm64.apk", 23_200) }
+        ui.onNodeWithText("Finished in 23 seconds", substring = true).assertExists()
+        shot("download-finished")
+        ui.onNodeWithText("Open").performClick()
+        val sent = org.robolectric.Shadows.shadowOf(App.it).nextStartedActivity
+        assertEquals("application/vnd.android.package-archive", sent.type)
+        assertTrue(sent.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        ui.onNodeWithText("Finished in", substring = true).assertDoesNotExist()
+        ui.runOnUiThread { Prompts.notice.value = done("data.xyz", 600) }
+        ui.onNodeWithText("Finished in 1 second ", substring = true).assertExists()
+        ui.onNodeWithText("Open").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Close").performClick()
+    }
+
+    @Test fun downloadNames() {
+        val apk = "application/vnd.android.package-archive"
+        fun name(path: String, type: String, disposition: String? = null) = Downloads.fileName("https://a.example/$path", disposition, type)
+        org.robolectric.Shadows.shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("pdf", "application/pdf")
+        assertEquals("app-v2.apk", name("app-v2.apk", apk))
+        assertEquals("app-v2.apk", name("app-v2.apk", "application/octet-stream"))
+        assertEquals("app-v2.apk", name("app-v2.apk?x=1", ""))
+        assertEquals("app-v2.apk", name("app-v2.apk", "application/zip"))
+        assertEquals("app.apk", name("get?id=7", "application/octet-stream", "attachment; filename=\"app.apk\""))
+        assertEquals("report.pdf", name("report.php", "application/pdf"))
+        assertEquals("invois.pdf", name("print.do", "application/pdf", "attachment; filename=invois.pdf"))
+    }
+
+    /** The page of a tab that never loads, and its two icons. */
+    @Test fun shieldAndLeaf() {
+        fun page(url: String) = Tab(4_000L + Tabs.list.size, url, "Berita").also { it.error = "ujian"; it.painted = true }
+        val tab = page("https://sukan.berita.example/a")
+        ui.runOnUiThread { Tabs.list += tab; Tabs.select(tab); repeat(12) { tab.count("doubleclick.net") }; repeat(3) { tab.count("criteo.com") }; repeat(8) { tab.lighten(154_321) } }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+        ui.waitUntil(5000) { tab.blocked == 15 && tab.light == 8 }
+        assertEquals(8 * 154_321L, tab.spared)
+        shot("bar-page")
+        ui.onNodeWithContentDescription("15 blocked on this page").performClick()
+        ui.onNodeWithText("doubleclick.net").assertExists()
+        popup("shield")
+        ui.onNodeWithText("Block on this site").performClick()
+        assertTrue("sukan.berita.example" in Settings.now.allowed)
+        assertTrue("saving is apart from blocking", Settings.now.heavy.isEmpty())
+        ui.onNodeWithText("Block on this site").performClick()
+        ui.onNodeWithText("Blocking statistics").performClick()
+        ui.onNodeWithText("saved on pictures", substring = true).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("doubleclick.net").assertDoesNotExist()
+
+        ui.onNodeWithContentDescription("8 pictures made lighter").performClick()
+        ui.onNodeWithText("saved on this page, 8 pictures made lighter").assertExists()
+        ui.onNodeWithText("Compress every picture").performClick()
+        assertTrue(Settings.now.compress)
+        popup("leaf")
+        ui.onNodeWithText("Save data on this site").performClick()
+        assertEquals(app.nazowser.core.Saver.OFF, app.nazowser.web.Blocker.saverFor("https://sukan.berita.example/a"))
+        assertEquals(app.nazowser.core.Saver.BALANCED, app.nazowser.web.Blocker.saverFor("https://lain.example/"))
+        ui.onNodeWithText("Data saving statistics").performClick()
+        ui.onNodeWithText("pictures made lighter").assertExists()
+        ui.onNodeWithContentDescription("Back").performClick()
+
+        // Where a password was typed, and on well-known private sites, the service hears nothing.
+        val blocker = app.nazowser.web.Blocker
+        assertTrue(!blocker.privatePage("www.berita.example"))
+        blocker.signedIn("masuk.berita.example")
+        assertTrue(blocker.privatePage("www.berita.example"))
+        for (h in listOf("mail.google.com", "photos.google.com", "m.facebook.com", "web.whatsapp.com", "outlook.live.com", "webmail.kedai.example")) assertTrue(h, blocker.privatePage(h))
+        for (h in listOf("www.google.com", "news.google.com", "www.youtube.com", "www.livescore.com")) assertTrue(h, !blocker.privatePage(h))
+
+        Settings.update { copy(language = app.nazowser.core.Language.MALAY) }
+        ui.runOnUiThread { Tabs.select(page("http://nama-laman-yang-panjang-betul.syarikat-besar.example/x").also { Tabs.list += it }) }
+        ui.onNodeWithContentDescription("Muat semula").assertExists()
+        shot("bar-long")
+        Settings.update { copy(language = app.nazowser.core.Language.ENGLISH, compress = false, heavy = emptySet(), signedIn = emptySet()) }
+        ui.runOnIdle { Prompts.message.value = null; Tabs.closeAll() }
+    }
+
+    private fun popup(name: String) {
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(1500)
+        ui.runOnIdle {
+            val view = (ui.onAllNodes(androidx.compose.ui.test.isRoot()).onLast().fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
+            val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(picture))
+            File(System.getProperty("nazo.shots")!!, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 
     @Test fun barAndTabsBelow() {
@@ -249,12 +342,22 @@ class ScreensTest {
             }
         }.get()
         Stats.blocked("script", "securepubads.g.doubleclick.net")
-        ui.onNodeWithText("iklan & penjejak disekat", substring = true).performClick()
+        Stats.lightened("www.berita.example", 3_400_000)
+        Stats.lightened("www.kedai.example", 900_000)
+        Stats.countSaved()
+        ui.waitUntil(5000) { Stats.savedTotal.value > 4_300_000 }
+        shot("home-counts")
+        ui.onNodeWithText("ads blocked").performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText("doubleclick.net").fetchSemanticsNodes().isNotEmpty() }
         shot("stats")
-        ui.onNodeWithText("30 hari").performClick()
-        ui.waitUntil(5000) { ui.onAllNodesWithText("disekat · 30 hari lepas").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Masa video dilangkau", substring = true))
+        ui.onNodeWithText("30 days").performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("blocked · last 30 days").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Skipped in videos", substring = true))
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Data saving"))
+        // The two halves have nothing of each other.
+        ui.onNodeWithText("Data saving").performClick()
+        ui.onNodeWithText("doubleclick.net").assertDoesNotExist()
+        ui.onNodeWithText("berita.example").assertExists()
         shot("stats-data")
         assertEquals("ads.com.my", Stats.site("x.y.ads.com.my"))
         assertEquals("doubleclick.net", Stats.site("a.b.doubleclick.net"))
@@ -262,21 +365,20 @@ class ScreensTest {
 
     @Test fun dns() {
         fun own(name: String, wait: Long) = """{"id":"own:$name","name":"$name","kind":"udp","host":"127.0.0.1","ips":["127.0.0.1"],"port":${dnsServer(wait)}}"""
-        Settings.update { copy(customDns = setOf(own("Perlahan", 120), own("Laju", 5), own("Sederhana", 50))) }
-        menu("Tetapan")
-        ui.onNodeWithText("Data dan DNS").performClick()
-        ui.onNodeWithText("DNS sistem").performClick()
-        ui.waitUntil(25_000) { ui.onAllNodesWithText("Disyorkan").fetchSemanticsNodes().isNotEmpty() }
+        Settings.update { copy(customDns = setOf(own("Perlahan", 120), own("Laju", 5), own("Medium", 50))) }
+        menu("Settings")
+        ui.onNodeWithText("DNS").performClick()
+        ui.waitUntil(25_000) { ui.onAllNodesWithText("Recommended").fetchSemanticsNodes().isNotEmpty() }
         shot("dns")
         fun top(name: String) = ui.onNodeWithText(name).fetchSemanticsNode().positionInRoot.y
-        assertTrue(top("Laju") < top("Sederhana") && top("Sederhana") < top("Perlahan"))
-        ui.onNodeWithText("Guna yang paling laju: Laju").assertExists()
+        assertTrue(top("Laju") < top("Medium") && top("Medium") < top("Perlahan"))
+        ui.onNodeWithText("Use the fastest: Laju").assertExists()
     }
 
     @Test fun calculator() {
         ui.runOnIdle { CalcState.sum = "" }
         // A swipe from the edge, as a finger does it.
-        ui.onNodeWithContentDescription("Kalkulator").performTouchInput { swipe(center, center - Offset(500f, 0f), 200) }
+        ui.onNodeWithContentDescription("Calculator").performTouchInput { swipe(center, center - Offset(500f, 0f), 200) }
         ui.waitForIdle()
         assertTrue(CalcState.open)
         for (k in listOf("1", "2", "0", "+", "6", "%")) ui.onNodeWithContentDescription(k).performClick()
@@ -286,7 +388,7 @@ class ScreensTest {
         ui.waitUntil(5000) { Db.formulas.value.size == 2 }
         ui.onNodeWithText("Harga jual").performClick()
         ui.onNodeWithContentDescription("8").performClick()
-        ui.onNodeWithContentDescription("Ruang seterusnya").performClick()
+        ui.onNodeWithContentDescription("Next field").performClick()
         for (k in listOf("1", "7")) ui.onNodeWithContentDescription(k).performClick()
         // 8 / 0.83 = 9.6386, to the nearest five sen.
         ui.onNodeWithText("9.65").assertExists()
@@ -302,7 +404,7 @@ class ScreensTest {
         ui.onNodeWithText("10").assertExists()
         ui.onNodeWithText("fizikal twinpack").assertDoesNotExist()
         shot("calc-single")
-        ui.onNodeWithContentDescription("Ruang seterusnya").performClick()
+        ui.onNodeWithContentDescription("Next field").performClick()
         type("1000")
         assertEquals(2, CalcState.result)
         ui.onNodeWithText("100").assertExists()
@@ -313,24 +415,24 @@ class ScreensTest {
         ui.onNodeWithText("bil twinpack").performClick()
         type("1003")
         ui.onNodeWithText("100.3").assertExists()
-        ui.onNodeWithText("baki 3 · twinpack").assertExists()
+        ui.onNodeWithText("3 left over · twinpack").assertExists()
         // The keys must not move while typing.
         assertEquals(key, ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot)
         shot("calc-baki")
-        ui.onNodeWithContentDescription("Tutup kalkulator").performClick()
+        ui.onNodeWithContentDescription("Close calculator").performClick()
         ui.waitForIdle()
-        ui.onNodeWithContentDescription("Kalkulator").assertExists()
+        ui.onNodeWithContentDescription("Calculator").assertExists()
     }
 
     @Test fun menuAndTabs() {
         ui.onNodeWithContentDescription("Menu").performClick()
         shot("menu")
-        ui.onNodeWithText("Tab baru").performClick()
+        ui.onNodeWithText("New tab").performClick()
         listOf("https://www.youtube.com/" to "Lagu Raya terbaik 2026 - YouTube", "https://ms.wikipedia.org/" to "Wikipedia Bahasa Melayu", "https://www.lowyat.net/" to "Lowyat.NET")
             .forEach { (url, title) -> Tabs.list += Tab(1000L + Tabs.list.size, url, title) }
-        ui.onNode(hasContentDescription("${Tabs.list.size} tab")).performClick()
+        ui.onNode(hasContentDescription("${Tabs.list.size} tabs")).performClick()
         shot("tabs")
-        ui.onAllNodesWithText("Laman utama").onFirst().performClick()
+        ui.onAllNodesWithText("Home").onFirst().performClick()
         ui.onNodeWithText("YouTube").assertExists()
         ui.runOnIdle { Tabs.closeAll() }
     }
@@ -341,7 +443,7 @@ class ScreensTest {
         fun offer(name: String) = Downloads.start(Offer("http://127.0.0.1:${files.port}/$name", name, "application/zip", 0, emptyMap(), null), name, 8)
         offer("filem.zip")
         offer("lagu.zip")
-        menu("Muat turun")
+        menu("Downloads")
         runCatching { ui.waitUntil(20_000) { Downloads.list.value.any { it.active > 1 } } }.onFailure { throw AssertionError(Downloads.list.value.joinToString("\n"), it) }
         shot("downloads-running")
         ui.waitUntil(20_000) { ui.onAllNodesWithText(" + ").fetchSemanticsNodes().isNotEmpty() || Downloads.list.value.any { it.extra > 0 } }
@@ -349,13 +451,14 @@ class ScreensTest {
         ui.waitUntil(40_000) { Downloads.list.value.size == 2 && Downloads.list.value.all { it.state == State.DONE } }
         shot("downloads-done")
         assertTrue(FakeMedia.files.values.all { it.readBytes().contentEquals(files.body) })
+        assertTrue(Downloads.list.value.joinToString { "${it.took}" }, Downloads.list.value.all { it.took > 0 })
 
-        // Swipe right takes it off the list, "Batal" brings it back.
+        // Swipe right takes it off the list, "Cancel" brings it back.
         ui.onNodeWithText("lagu.zip").performTouchInput { swipeRight() }
         ui.waitForIdle()
         ui.onNodeWithText("lagu.zip").assertDoesNotExist()
         shot("downloads-undo")
-        ui.onNodeWithText("Batal").performClick()
+        ui.onNodeWithText("Undo").performClick()
         ui.onNodeWithText("lagu.zip").assertExists()
         ui.waitForIdle()
         ui.onNodeWithText("lagu.zip").assertExists()
@@ -367,11 +470,11 @@ class ScreensTest {
 
         // Select, then delete with the file.
         ui.onNodeWithText("filem.zip").performTouchInput { longClick() }
-        ui.onNodeWithText("1 dipilih").assertExists()
-        ui.onNodeWithContentDescription("Buang").performClick()
-        ui.onNodeWithText("Padam sekali dengan fail").performClick()
+        ui.onNodeWithText("1 selected").assertExists()
+        ui.onNodeWithContentDescription("Remove").performClick()
+        ui.onNodeWithText("Delete the files too").performClick()
         shot("downloads-delete")
-        ui.onNodeWithText("Padam fail").performClick()
+        ui.onNodeWithText("Delete file").performClick()
         ui.waitUntil(12_000) { Downloads.list.value.isEmpty() }
         assertEquals(1, FakeMedia.files.size)
     }

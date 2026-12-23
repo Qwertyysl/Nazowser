@@ -14,6 +14,8 @@ import android.util.Log
 import app.nazowser.App
 import app.nazowser.MainActivity
 import app.nazowser.R
+import app.nazowser.core.tr
+import app.nazowser.ui.finishedIn
 import app.nazowser.ui.speed
 import app.nazowser.web.Tabs
 
@@ -61,13 +63,13 @@ class DownloadService : Service() {
         val speed = speed(base) + if (more > 0) " + ⚡ ${speed(more)}" else ""
         val b = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat).setOnlyAlertOnce(true).setOngoing(true)
             .setContentIntent(open())
-            .setContentTitle(if (busy.size == 1) busy[0].name else "${busy.size} muat turun")
-            .setContentText(if (running.isEmpty() && busy.isNotEmpty()) "Menunggu sambungan internet" else speed)
+            .setContentTitle(if (busy.size == 1) busy[0].name else tr("${busy.size} downloads", "${busy.size} muat turun"))
+            .setContentText(if (running.isEmpty() && busy.isNotEmpty()) tr("Waiting for the internet", "Menunggu sambungan internet") else speed)
         val total = running.sumOf { it.total }
         b.setProgress(1000, if (total > 0) (running.sumOf { it.done } * 1000 / total).toInt() else 0, total <= 0)
         b.addAction(
             Notification.Action.Builder(
-                null, "Jeda semua", PendingIntent.getService(this, 1, Intent(this, DownloadService::class.java).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE),
+                null, tr("Pause all", "Jeda semua"), PendingIntent.getService(this, 1, Intent(this, DownloadService::class.java).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE),
             ).build()
         )
         return b.build()
@@ -92,8 +94,8 @@ class DownloadService : Service() {
             App.it, 2, Intent(App.it, MainActivity::class.java).setAction(MainActivity.SHOW_DOWNLOADS), PendingIntent.FLAG_IMMUTABLE,
         )
         private fun channels() = App.it.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
-            NotificationChannel(CHANNEL, "Muat turun", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
-            NotificationChannel(CHANNEL_DONE, "Muat turun siap", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL, tr("Downloads", "Muat turun"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+            NotificationChannel(CHANNEL_DONE, tr("Finished downloads", "Muat turun siap"), NotificationManager.IMPORTANCE_DEFAULT),
         ))
 
         fun start() {
@@ -106,7 +108,8 @@ class DownloadService : Service() {
             App.it.getSystemService(NotificationManager::class.java).notify(
                 1000 + d.id.toInt(),
                 Notification.Builder(App.it, CHANNEL_DONE).setSmallIcon(R.drawable.ic_stat).setContentTitle(d.name)
-                    .setContentText("Siap · " + Formatter.formatFileSize(App.it, d.total)).setAutoCancel(true).setContentIntent(open()).build(),
+                    .setContentText(listOfNotNull(finishedIn(d), Formatter.formatFileSize(App.it, d.total)).joinToString(" · ")).setAutoCancel(true).setContentIntent(open())
+                    .apply { if (Downloads.canOpen(d)) addAction(Notification.Action.Builder(null, tr("Open", "Buka"), Downloads.openLater(d)).build()) }.build(),
             )
         }
     }

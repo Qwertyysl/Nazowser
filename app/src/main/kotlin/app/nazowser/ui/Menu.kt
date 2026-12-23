@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Db
 import app.nazowser.core.Dial
+import app.nazowser.core.tr
 import app.nazowser.download.Downloads
 import app.nazowser.web.Printer
 import app.nazowser.web.Prompts
@@ -53,30 +54,30 @@ fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: () -> Unit
         Column(Modifier.padding(16.dp, 0.dp, 16.dp, 16.dp), Arrangement.spacedBy(12.dp)) {
             Surface(shape = RoundedCornerShape(28.dp), color = c.surfaceContainerHighest) {
                 Row(Modifier.fillMaxWidth().padding(8.dp, 4.dp), Arrangement.SpaceBetween) {
-                    Action(Icons.Back, "Undur", !tab.home) { tab.back(); onClose() }
-                    Action(Icons.Forward, "Maju", tab.canForward || tab.home && tab.url.isNotEmpty()) { tab.forward(); onClose() }
-                    Action(Icons.Refresh, "Muat semula", web) { tab.reload(); onClose() }
-                    Action(if (marked) Icons.Star else Icons.StarOff, if (marked) "Buang penanda" else "Tanda laman", web) { if (marked) Db.unbookmark(tab.url) else Db.bookmark(tab.url, tab.title) }
-                    Action(Icons.Share, "Kongsi", web) { context.shareText(tab.url); onClose() }
+                    Action(Icons.Back, tr("Back", "Undur"), !tab.home) { tab.back(); onClose() }
+                    Action(Icons.Forward, tr("Forward", "Maju"), tab.canForward || tab.home && tab.url.isNotEmpty()) { tab.forward(); onClose() }
+                    Action(Icons.Refresh, tr("Reload", "Muat semula"), web) { tab.reload(); onClose() }
+                    Action(if (marked) Icons.Star else Icons.StarOff, if (marked) tr("Remove bookmark", "Buang penanda") else tr("Bookmark page", "Tanda laman"), web) { if (marked) Db.unbookmark(tab.url) else Db.bookmark(tab.url, tab.title) }
+                    Action(Icons.Share, tr("Share", "Kongsi"), web) { context.shareText(tab.url); onClose() }
                 }
             }
             // Every tile keeps its place, so the hand learns where it is.
             val tiles = listOf(
-                Tile(Icons.Add, "Tab baru") { Tabs.open() },
-                Tile(Icons.Download, "Muat turun", badge = if (busy > 0) "$busy" else null) { go(Screen.DOWNLOADS) },
-                Tile(Icons.Star, "Penanda") { go(Screen.BOOKMARKS) },
-                Tile(Icons.History, "Sejarah") { go(Screen.HISTORY) },
-                Tile(Icons.Calculator, "Kalkulator") { CalcState.open = true },
-                Tile(Icons.Search, "Cari teks", enabled = web, run = onFind),
-                Tile(Icons.Print, "Cetak / PDF", enabled = web) { tab.view?.let { Printer.print(it, tab.title.ifBlank { hostOf(tab.url) }) } },
-                Tile(Icons.Chart, "Statistik") { go(Screen.STATS) },
+                Tile(Icons.Add, tr("New tab", "Tab baru")) { Tabs.open() },
+                Tile(Icons.Download, tr("Downloads", "Muat turun"), badge = if (busy > 0) "$busy" else null) { go(Screen.DOWNLOADS) },
+                Tile(Icons.Star, tr("Bookmarks", "Penanda")) { go(Screen.BOOKMARKS) },
+                Tile(Icons.History, tr("History", "Sejarah")) { go(Screen.HISTORY) },
+                Tile(Icons.Calculator, tr("Calculator", "Kalkulator")) { CalcState.open = true },
+                Tile(Icons.Search, tr("Find text", "Cari teks"), enabled = web, run = onFind),
+                Tile(Icons.Print, tr("Print / PDF", "Cetak / PDF"), enabled = web) { tab.view?.let { Printer.print(it, tab.title.ifBlank { hostOf(tab.url) }) } },
+                Tile(Icons.Chart, tr("Statistics", "Statistik")) { go(Screen.STATS) },
                 Tile(Icons.Desktop, "Desktop", on = tab.desktop, enabled = web, run = tab::toggleDesktop),
-                Tile(Icons.Grid, "Simpan dail", enabled = web) {
+                Tile(Icons.Grid, tr("Save dial", "Simpan dail"), enabled = web) {
                     Db.saveDial(Dial(0, tab.title.take(24).ifBlank { hostOf(tab.url) }, tab.url, dialColor(tab.url)))
-                    Prompts.message.value = "Ditambah ke laman utama"
+                    Prompts.message.value = tr("Added to the home page", "Ditambah ke laman utama")
                 },
-                Tile(Icons.Tab, "Semua tab") { go(Screen.TABS) },
-                Tile(Icons.Settings, "Tetapan") { SettingsPart.open = null; go(Screen.SETTINGS) },
+                Tile(Icons.Tab, tr("All tabs", "Semua tab")) { go(Screen.TABS) },
+                Tile(Icons.Settings, tr("Settings", "Tetapan")) { SettingsPart.open = null; go(Screen.SETTINGS) },
             )
             tiles.chunked(4).forEach { row ->
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

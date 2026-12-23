@@ -10,6 +10,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import app.nazowser.core.Db
 import app.nazowser.core.Settings
+import app.nazowser.core.tr
 import org.json.JSONObject
 import java.util.concurrent.Callable
 
@@ -29,7 +30,7 @@ class Usual(private val site: String, private val key: String, private val id: S
     fun forget(value: String) {
         all = all - value
         Db.forgetInput(site, key, value)
-        Prompts.message.value = "\u201c$value\u201d takkan dicadangkan lagi di sini"
+        Prompts.message.value = tr("\u201c$value\u201d will not be suggested here again", "\u201c$value\u201d takkan dicadangkan lagi di sini")
     }
     fun typed(text: String, typed: Boolean) { this.text = text; this.typed = typed }
     private fun send(m: JSONObject) { runCatching { reply?.postMessage(m.put("id", id).toString()) } }
@@ -41,7 +42,10 @@ class Usual(private val site: String, private val key: String, private val id: S
         override fun onPostMessage(web: WebView, message: WebMessageCompat, origin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
             val text = message.data?.takeIf { it.length < 4000 } ?: return
             val m = runCatching { JSONObject(text) }.getOrNull() ?: return
-            if (!Settings.now.usual || origin.scheme != "http" && origin.scheme != "https" || tab.view != view) return
+            if (origin.scheme != "http" && origin.scheme != "https" || tab.view != view) return
+            // Only that one was typed, never what.
+            if (m.optString("t") == "secret") { Blocker.signedIn(origin.host.orEmpty()); Blocker.signedIn(hostOf(tab.url)); return }
+            if (!Settings.now.usual) return
             val site = origin.toString()
             val id = m.optString("id").take(60)
             val key = m.optString("key").take(80)

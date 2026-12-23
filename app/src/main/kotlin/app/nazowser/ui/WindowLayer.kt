@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Prefs
+import app.nazowser.core.tr
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
@@ -69,14 +70,14 @@ fun WindowLayer(tab: Tab, p: Prefs, page: @Composable ColumnScope.() -> Unit) = 
                     Column(Modifier.weight(1f).padding(start = 18.dp)) {
                         // The address is always there: a window must not pass for another site's.
                         val host = hostOf(tab.url).ifEmpty { hostOf(tab.opener?.url.orEmpty()) }
-                        Text(tab.title.takeUnless { it.isBlank() || it.startsWith("about:") } ?: "Tetingkap", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                        Text(tab.title.takeUnless { it.isBlank() || it.startsWith("about:") } ?: tr("Window", "Tetingkap"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (tab.url.startsWith("http:")) Icon(Icons.Warning, "Sambungan tidak selamat", Modifier.size(13.dp).padding(end = 2.dp), tint = c.error)
+                            if (tab.url.startsWith("http:")) Icon(Icons.Warning, tr("Connection is not secure", "Sambungan tidak selamat"), Modifier.size(13.dp).padding(end = 2.dp), tint = c.error)
                             Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
                         }
                     }
-                    Action(Icons.Expand, "Jadikan tab") { tab.floating = false; Tabs.sync() }
-                    Action(Icons.Close, "Tutup tetingkap") { Tabs.close(tab, undo = false) }
+                    Action(Icons.Expand, tr("Make it a tab", "Jadikan tab")) { tab.floating = false; Tabs.sync() }
+                    Action(Icons.Close, tr("Close window", "Tutup tetingkap")) { Tabs.close(tab, undo = false) }
                 }
                 page()
             }
@@ -93,17 +94,17 @@ fun PageDialog(d: Prompts.Dialog) = key(d) {
     AlertDialog(
         { if (d.kind == Prompts.Kind.ALERT) yes() else no() },
         icon = { Icon(if (d.kind == Prompts.Kind.LEAVE) Icons.Warning else Icons.Info, null) },
-        title = { Text(if (d.kind == Prompts.Kind.LEAVE) "Tinggalkan laman ini?" else d.host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+        title = { Text(if (d.kind == Prompts.Kind.LEAVE) tr("Leave this page?", "Tinggalkan laman ini?") else d.host, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
         text = {
             Column {
                 Text(
-                    if (d.kind == Prompts.Kind.LEAVE) "Apa yang kau dah isi mungkin belum disimpan." else d.text,
+                    if (d.kind == Prompts.Kind.LEAVE) tr("What you filled in may not be saved yet.", "Apa yang kau dah isi mungkin belum disimpan.") else d.text,
                     Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (d.kind == Prompts.Kind.PROMPT) OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true)
             }
         },
-        confirmButton = { Button(yes) { Text(if (d.kind == Prompts.Kind.LEAVE) "Keluar" else "OK") } },
-        dismissButton = if (d.kind == Prompts.Kind.ALERT) null else ({ TextButton(no) { Text(if (d.kind == Prompts.Kind.LEAVE) "Kekal" else "Batal") } }),
+        confirmButton = { Button(yes) { Text(if (d.kind == Prompts.Kind.LEAVE) tr("Leave", "Keluar") else "OK") } },
+        dismissButton = if (d.kind == Prompts.Kind.ALERT) null else ({ TextButton(no) { Text(if (d.kind == Prompts.Kind.LEAVE) tr("Stay", "Kekal") else tr("Cancel", "Batal")) } }),
     )
 }

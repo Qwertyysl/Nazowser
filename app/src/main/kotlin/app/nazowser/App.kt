@@ -24,7 +24,7 @@ class App : Application(), ComponentCallbacks2 {
 
     override fun onTrimMemory(level: Int) = Tabs.trim(level)
     @Deprecated("Deprecated in Java")
-    override fun onLowMemory() = Tabs.trim(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+    override fun onLowMemory() = Tabs.trim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     override fun onConfigurationChanged(newConfig: Configuration) = super.onConfigurationChanged(newConfig)
 
     companion object { lateinit var it: App private set }

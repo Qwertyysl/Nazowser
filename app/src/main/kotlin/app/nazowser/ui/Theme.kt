@@ -24,11 +24,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import app.nazowser.core.Prefs
 import app.nazowser.core.Theme
+import app.nazowser.core.tr
 
 /** Accent colours to pick from; the first is the logo's blue. */
-val accents = listOf(
-    "Nazo" to Color(0xFF0B57D0), "Oren" to Color(0xFFB3541E), "Merah" to Color(0xFFB3261E), "Merah jambu" to Color(0xFFA8325F),
-    "Ungu" to Color(0xFF6750A4), "Teal" to Color(0xFF006A6A), "Hijau" to Color(0xFF2E6B27), "Kelabu" to Color(0xFF4A6267),
+val accents get() = listOf(
+    "Nazo" to Color(0xFF0B57D0), tr("Orange", "Oren") to Color(0xFFB3541E), tr("Red", "Merah") to Color(0xFFB3261E), tr("Pink", "Merah jambu") to Color(0xFFA8325F),
+    tr("Purple", "Ungu") to Color(0xFF6750A4), "Teal" to Color(0xFF006A6A), tr("Green", "Hijau") to Color(0xFF2E6B27), tr("Grey", "Kelabu") to Color(0xFF4A6267),
 )
 
 /** A tonal scheme mixed from one accent; `dynamic*ColorScheme` covers the rest. */
@@ -65,6 +66,8 @@ private fun ColorScheme.black() = copy(
 @Composable
 fun Prefs.isDark() = when (theme) { Theme.SYSTEM -> isSystemInDarkTheme(); Theme.LIGHT -> false; else -> true }
 
+/** Data saving, like the leaf that stands for it. */
+val ColorScheme.eco get() = if (surface.luminance() < .5f) Color(0xFF81C784) else Color(0xFF2E7D32)
 /** What the booster adds, orange like the ring in the logo. */
 val ColorScheme.boost get() = if (surface.luminance() < .5f) Color(0xFFFFA94D) else Color(0xFFC24E00)
 

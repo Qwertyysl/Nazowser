@@ -2,6 +2,7 @@ package app.nazowser.web
 
 import android.content.Context
 import android.util.Base64
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import app.nazowser.BuildConfig
@@ -10,6 +11,7 @@ import app.nazowser.core.Net
 import app.nazowser.core.Saver
 import app.nazowser.core.Settings
 import app.nazowser.core.Stats
+import app.nazowser.core.tr
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URI
@@ -99,7 +101,7 @@ object Blocker {
     /** `type` as in [Stats.TYPE]. */
     fun count(tab: Tab?, type: String, url: String) {
         val host = hostOf(url)
-        tab?.count(Stats.site(host).ifEmpty { "Tetingkap timbul" })
+        tab?.count(Stats.site(host).ifEmpty { tr("Pop-ups", "Tetingkap timbul") })
         Stats.blocked(type, host)
         total.value += 1
         if (unsaved.incrementAndGet() >= 50) flush()
@@ -128,9 +130,37 @@ object Blocker {
                 return if (verdict.isEmpty()) blocked() else replacement(verdict)
             }
         }
-        val saver = Settings.now.saver
-        if (saver != Saver.OFF && r.method == "GET" && kindOf(r) == "image") return smaller(url, headers, saver)
+        val saver = saverFor(page)
+        if (saver != Saver.OFF && r.method == "GET" && kindOf(r) == "image") {
+            val (picture, saved) = lighter(url, headers, page, saver) ?: return null
+            tab?.lighten(saved)
+            Stats.lightened(hostOf(page), saved)
+            return picture
+        }
         return null
+    }
+
+    fun saverFor(page: String?): Saver = Settings.now.run { if (hostOf(page) in heavy) Saver.OFF else saver }
+
+    /** Sites of private pictures, whose addresses may be all it takes to see them. */
+    private val personal = Regex("^(web)?mail\\.|(^|\\.)((mail|photos|drive|docs|chat|calendar|keep|contacts|accounts|messages|meet|classroom)\\.google|facebook|messenger|instagram|threads|whatsapp|telegram|discord|slack|outlook|live|office|sharepoint|onedrive|icloud|dropbox|tiktok|linkedin|snapchat)\\.\\w+$")
+    /** What the service must not hear of: a page the user is signed in to. */
+    fun privatePage(host: String) = personal.containsMatchIn(host) || Settings.now.run { Stats.site(host) in signedIn && Stats.site(host) !in trusted }
+    fun signedIn(host: String) {
+        val site = Stats.site(host).ifEmpty { return }
+        if (site !in Settings.now.signedIn) Settings.update { copy(signedIn = signedIn + site) }
+    }
+
+    /** Cookies that only count visits. With any other, the picture may be for this user alone. */
+    private val counting = Regex("^(_ga|_gid|_gat|_gcl|_fbp|_fbc|_dc_gtm|__cf_bm|_cfuvid|__gads|__gpi|__eoi|_clck|_clsk|_hj|_scor|_cb|_chartbeat|_ttp|_tt_|_twpid|_twsid|__utm|_pk_|cto_|_pin_unauth|_uet|panoramaId|OptanonConsent|OptanonAlertBoxClosed|FCCDCF|FCNEC|_scid|optimizely)")
+    private fun personalised(url: String) =
+        CookieManager.getInstance().getCookie(url).orEmpty().split(';').map { it.substringBefore('=').trim() }.any { it.isNotEmpty() && !counting.containsMatchIn(it) }
+
+    /** The picture made smaller, and the bytes that saved where known. `null`: as it is. */
+    private fun lighter(url: String, headers: Map<String, String>, page: String, saver: Saver): Pair<WebResourceResponse, Long>? {
+        if (Settings.now.compress && !privatePage(hostOf(page)) && !personalised(url))
+            Native.lightImage(url, saver.imageWidth, images)?.let(::picture)?.let { return it }
+        return smaller(url, headers, saver)
     }
 
     private fun document(tab: Tab?, url: String): WebResourceResponse? {
@@ -146,9 +176,12 @@ object Blocker {
         return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray()))
     }
 
-    private const val BLOCKED_PAGE = "<!doctype html><meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'>" +
-        "<body style='font:17px sans-serif;max-width:32em;margin:20vh auto;padding:0 24px'><h2>Laman ini disekat</h2>" +
-        "<p><b>%s</b> ada dalam senarai laman berbahaya atau pengiklanan.<p>Kalau kau pasti ia selamat, tekan ikon perisai dan matikan sekatan untuk laman ini."
+    private val BLOCKED_PAGE get() = "<!doctype html><meta name=viewport content='width=device-width'><meta name=color-scheme content='light dark'>" +
+        "<body style='font:17px sans-serif;max-width:32em;margin:20vh auto;padding:0 24px'><h2>" + tr("This page is blocked", "Laman ini disekat") + "</h2>" +
+        tr(
+            "<p><b>%s</b> is on a list of dangerous or advertising sites.<p>If you are sure it is safe, tap the shield and turn blocking off for this site.",
+            "<p><b>%s</b> ada dalam senarai laman berbahaya atau pengiklanan.<p>Kalau kau pasti ia selamat, tekan ikon perisai dan matikan sekatan untuk laman ini.",
+        )
 
     /** WebView does not say what a request is for, so work it out. `null`: unsure. */
     private fun kindOf(r: WebResourceRequest): String? {
@@ -193,17 +226,22 @@ object Blocker {
     }
 
     /** Asks the image host for a version that fits a phone. */
-    private fun smaller(url: String, headers: Map<String, String>, saver: Saver): WebResourceResponse? {
+    private fun smaller(url: String, headers: Map<String, String>, saver: Saver): Pair<WebResourceResponse, Long>? {
         val small = Native.shrinkImage(url, saver.imageWidth) ?: return null
         val wanted = headers.entries.filter { it.key.lowercase() in setOf("accept", "referer", "origin", "user-agent") }
         val answer = Native.fetchImage(small, url, JSONArray(wanted.map { JSONArray(listOf(it.key, it.value)) }).toString(), images) ?: return null
+        return picture(answer)
+    }
+
+    private fun picture(answer: ByteArray): Pair<WebResourceResponse, Long>? {
         if (answer.size < 4) return null
         val head = ByteBuffer.wrap(answer).order(ByteOrder.LITTLE_ENDIAN).int
         val json = JSONObject(String(answer, 4, head))
         val out = HashMap<String, String>()
         val list = json.getJSONArray("headers")
         for (i in 0 until list.length()) list.getJSONArray(i).let { out[it.getString(0)] = it.getString(1) }
-        return WebResourceResponse(json.getString("mime"), null, 200, "OK", out, ByteArrayInputStream(answer, 4 + head, answer.size - 4 - head))
+        val size = answer.size - 4 - head
+        return WebResourceResponse(json.getString("mime"), null, 200, "OK", out, ByteArrayInputStream(answer, 4 + head, size)) to (json.optLong("was") - size).coerceAtLeast(0)
     }
 
     // What the content script asks for.

@@ -29,6 +29,7 @@ import app.nazowser.MainActivity
 import app.nazowser.R
 import app.nazowser.core.Native
 import app.nazowser.core.Settings
+import app.nazowser.core.tr
 import app.nazowser.web.Media
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
@@ -58,7 +59,7 @@ class PlaybackService : Service() {
     override fun onCreate() {
         instance = this
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Main di latar", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
+            NotificationChannel(CHANNEL, tr("Background play", "Main di latar"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
         )
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nazowser:playback").apply { setReferenceCounted(false) }
         @Suppress("DEPRECATION")
@@ -137,8 +138,8 @@ class PlaybackService : Service() {
             .setSmallIcon(R.drawable.ic_stat).setContentTitle(m.title).setContentText(m.artist).setLargeIcon(art)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).setAction(MainActivity.SHOW_PLAYING), PendingIntent.FLAG_IMMUTABLE))
             .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(m.playing)
-            .addAction(if (m.playing) action(R.drawable.ic_pause, "Jeda", PAUSE) else action(R.drawable.ic_play, "Main", PLAY))
-            .addAction(action(R.drawable.ic_close, "Henti", STOP))
+            .addAction(if (m.playing) action(R.drawable.ic_pause, tr("Pause", "Jeda"), PAUSE) else action(R.drawable.ic_play, tr("Play", "Main"), PLAY))
+            .addAction(action(R.drawable.ic_close, tr("Stop", "Henti"), STOP))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1))
             .build()
     }

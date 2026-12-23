@@ -46,10 +46,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Loading
+import app.nazowser.core.tr
 import kotlin.math.PI
 import kotlin.math.sin
 
-val Loading.label get() = when (this) { Loading.FADE -> "Pudar"; Loading.SHINE -> "Kilau"; Loading.FRAME -> "Bingkai"; Loading.AURORA -> "Aurora"; Loading.LINE -> "Garis" }
+val Loading.label get() = when (this) { Loading.FADE -> tr("Fade", "Pudar"); Loading.SHINE -> tr("Shine", "Kilau"); Loading.FRAME -> tr("Frame", "Bingkai"); Loading.AURORA -> "Aurora"; Loading.LINE -> tr("Line", "Garis") }
 
 /** Draws how far a page is inside the pill that shows its address. */
 @Composable
@@ -98,7 +99,7 @@ fun LoadingChoices(value: Loading, time: Float? = null, set: (Loading) -> Unit) 
         ) {
             Icon(Icons.Lock, null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
             Text(style.label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge)
-            if (on) Icon(Icons.Check, "Dipilih", tint = c.primary)
+            if (on) Icon(Icons.Check, tr("Selected", "Dipilih"), tint = c.primary)
         }
     }
 }

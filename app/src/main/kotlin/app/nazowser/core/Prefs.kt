@@ -6,7 +6,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-enum class Saver(val imageWidth: Int, val videoHeight: Int) { OFF(0, 0), BALANCED(1080, 720), MAX(720, 480) }
+enum class Saver(val imageWidth: Int, val videoHeight: Int) { OFF(0, 0), BALANCED(1080, 720), MAX(480, 480) }
 enum class Theme { SYSTEM, LIGHT, DARK, BLACK }
 enum class TabStrip { TOP, BOTTOM, HIDDEN }
 /** How a loading page shows in its address. */
@@ -32,6 +32,14 @@ data class Prefs(
     val background: Boolean = true,
     val hardwareVideo: Boolean = true,
     val saver: Saver = Saver.BALANCED,
+    /** The user agreed that addresses of pictures go to the compression service. */
+    val compress: Boolean = false,
+    /** Hosts whose pictures are left as they are. */
+    val heavy: Set<String> = emptySet(),
+    /** Sites where a password was typed: their pictures may be private, so the service never hears of them. */
+    val signedIn: Set<String> = emptySet(),
+    /** Those of them the user wants compressed all the same. */
+    val trusted: Set<String> = emptySet(),
     val dns: String = "",
     /** User-defined servers, as JSON in the format of `assets/dns.json`. */
     val customDns: Set<String> = emptySet(),
@@ -55,6 +63,7 @@ data class Prefs(
     val usual: Boolean = true,
     /** Hosts that may open windows by themselves. */
     val popups: Set<String> = emptySet(),
+    val language: Language = Language.ENGLISH,
     /** The calculator's handle at the edge. */
     val calculator: Boolean = true,
 )
@@ -98,14 +107,21 @@ object Settings {
             smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
             usual = store.getBoolean("usual", d.usual),
             popups = strings("popups", d.popups),
+            compress = store.getBoolean("compress", d.compress),
+            heavy = strings("heavy", d.heavy),
+            signedIn = strings("signedIn", d.signedIn),
+            trusted = strings("trusted", d.trusted),
+            language = enum("language", d.language),
             calculator = store.getBoolean("calculator", d.calculator),
         )
+        app.nazowser.core.language = now.language
     }
 
     @Synchronized
     fun update(change: Prefs.() -> Prefs) {
         val p = state.value.change()
         state.value = p
+        app.nazowser.core.language = p.language
         store.edit {
             putBoolean("blocking", p.blocking)
             putStringSet("allowed", p.allowed)
@@ -134,6 +150,11 @@ object Settings {
             putBoolean("smartKeyboard", p.smartKeyboard)
             putBoolean("usual", p.usual)
             putStringSet("popups", p.popups)
+            putBoolean("compress", p.compress)
+            putStringSet("heavy", p.heavy)
+            putStringSet("signedIn", p.signedIn)
+            putStringSet("trusted", p.trusted)
+            putString("language", p.language.name)
             putBoolean("calculator", p.calculator)
         }
     }

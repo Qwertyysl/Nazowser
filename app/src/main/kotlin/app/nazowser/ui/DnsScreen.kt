@@ -54,6 +54,7 @@ import app.nazowser.core.Native
 import app.nazowser.core.Net
 import app.nazowser.core.Prefs
 import app.nazowser.core.Settings
+import app.nazowser.core.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -63,8 +64,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 
-private enum class Kind(val label: String, val tag: String?) { ALL("Semua", null), ADS("Sekat iklan", "ads"), MALWARE("Sekat malware", "malware"), FAMILY("Keluarga", "family") }
-private val tagNames = mapOf("ads" to "iklan", "malware" to "malware", "family" to "kandungan dewasa")
+private enum class Kind(val tag: String?) { ALL(null), ADS("ads"), MALWARE("malware"), FAMILY("family");
+    val label get() = when (this) { ALL -> tr("All", "Semua"); ADS -> tr("Blocks ads", "Sekat iklan"); MALWARE -> tr("Blocks malware", "Sekat malware"); FAMILY -> tr("Family", "Keluarga") }
+}
+private val tagNames get() = mapOf("ads" to tr("ads", "iklan"), "malware" to "malware", "family" to tr("adult content", "kandungan dewasa"))
 
 /** The last few measurements of a server; -1 marks one without an answer. */
 private data class Samples(val last: List<Double> = emptyList()) {
@@ -110,30 +113,30 @@ fun DnsScreen(p: Prefs, onBack: () -> Unit) {
     // Worth recommending only once it has answered a few times.
     val best = sorted.firstOrNull()?.takeIf { s -> samples[s.id]?.let { !it.dead && it.last.count { ms -> ms >= 0 } >= 3 } == true }
 
-    Scaffold(topBar = { Bar("DNS", onBack) { Action(Icons.Add, "Tambah DNS sendiri") { adding = true } } }) { inner ->
+    Scaffold(topBar = { Bar("DNS", onBack) { Action(Icons.Add, tr("Add your own DNS", "Tambah DNS sendiri")) { adding = true } } }) { inner ->
         LazyColumn(Modifier.padding(inner).fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!Net.dnsSupported) item { Note("WebView telefon ini terlalu lama untuk DNS sendiri. Kemas kini Android System WebView.") }
-            else if (error != null && p.dns.isNotEmpty()) item { Note("DNS dipilih tak dapat disambung sekarang. Laman tidak akan dibuka guna DNS lain secara senyap; pilih pelayan lain di bawah atau DNS sistem.") }
+            if (!Net.dnsSupported) item { Note(tr("This phone's WebView is too old for a DNS of your own. Update Android System WebView.", "WebView telefon ini terlalu lama untuk DNS sendiri. Kemas kini Android System WebView.")) }
+            else if (error != null && p.dns.isNotEmpty()) item { Note(tr("The chosen DNS cannot be reached now. Pages are never opened through another DNS behind your back; pick another server below, or the system's DNS.", "DNS dipilih tak dapat disambung sekarang. Laman tidak akan dibuka guna DNS lain secara senyap; pilih pelayan lain di bawah atau DNS sistem.")) }
             item("filter") {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Kind.entries.forEach { k -> FilterChip(kind == k, { kind = k }, { Text(k.label) }) }
                 }
             }
             item("system") {
-                Entry("DNS sistem", "Ikut rangkaian atau Private DNS telefon. HTTP/3 kekal aktif.", p.dns.isEmpty(), false, { Latency(samples[""]) }, {}) { Settings.update { copy(dns = "") } }
+                Entry(tr("System DNS", "DNS sistem"), tr("Follows the network or the phone's Private DNS. HTTP/3 stays on.", "Ikut rangkaian atau Private DNS telefon. HTTP/3 kekal aktif."), p.dns.isEmpty(), false, { Latency(samples[""]) }, {}) { Settings.update { copy(dns = "") } }
             }
             if (best != null) item("best") {
                 Button({ Settings.update { copy(dns = best.id) } }, Modifier.fillMaxWidth(), enabled = p.dns != best.id && Net.dnsSupported) {
                     Icon(Icons.Bolt, null)
-                    Text(if (p.dns == best.id) "Kau dah guna yang paling laju" else "Guna yang paling laju: ${best.name}", Modifier.padding(start = 8.dp))
+                    Text(if (p.dns == best.id) tr("You are on the fastest one", "Kau dah guna yang paling laju") else tr("Use the fastest: ${best.name}", "Guna yang paling laju: ${best.name}"), Modifier.padding(start = 8.dp))
                 }
             }
             items(sorted, key = { it.id }) { s ->
                 Column(Modifier.animateItem()) {
-                    val how = when (s.kind) { "doh" -> "DoH"; "dot" -> "DoT"; else -> "Tidak disulitkan" }
+                    val how = when (s.kind) { "doh" -> "DoH"; "dot" -> "DoT"; else -> tr("Not encrypted", "Tidak disulitkan") }
                     val blocks = s.tags.mapNotNull { tagNames[it] }
                     Entry(
-                        s.name, listOfNotNull(how, s.region.ifEmpty { null }, if (blocks.isEmpty()) null else "sekat " + blocks.joinToString(", ")).joinToString(" · "),
+                        s.name, listOfNotNull(how, s.region.ifEmpty { null }, if (blocks.isEmpty()) null else tr("blocks ", "sekat ") + blocks.joinToString(", ")).joinToString(" · "),
                         p.dns == s.id, s == best, { Latency(samples[s.id]) },
                         onLongClick = { if (s in custom) Settings.update { copy(customDns = customDns - s.json, dns = if (dns == s.id) "" else dns) } },
                     ) { if (Net.dnsSupported) Settings.update { copy(dns = s.id) } }
@@ -141,7 +144,7 @@ fun DnsScreen(p: Prefs, onBack: () -> Unit) {
             }
             item("note") {
                 Text(
-                    "Masa diukur terus dari telefon kau ke setiap pelayan, median 5 bacaan terakhir. Tekan lama pada DNS sendiri untuk buang.",
+                    tr("Times are measured from your phone to each server, the median of the last 5. Hold your own DNS to remove it.", "Masa diukur terus dari telefon kau ke setiap pelayan, median 5 bacaan terakhir. Tekan lama pada DNS sendiri untuk buang."),
                     Modifier.padding(8.dp, 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -163,7 +166,7 @@ private fun Entry(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 if (best) Text(
-                    "Disyorkan", Modifier.padding(start = 8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).padding(8.dp, 2.dp),
+                    tr("Recommended", "Disyorkan"), Modifier.padding(start = 8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).padding(8.dp, 2.dp),
                     color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -177,8 +180,8 @@ private fun Entry(
 private fun Latency(s: Samples?) {
     val ms = s?.ms
     when {
-        s == null || (ms == null && !s.dead) -> Text("mengukur…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        s.dead -> Text("tiada jawapan", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+        s == null || (ms == null && !s.dead) -> Text(tr("measuring…", "mengukur…"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        s.dead -> Text(tr("no answer", "tiada jawapan"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
         else -> Row(verticalAlignment = Alignment.CenterVertically) {
             val color = when { ms!! < 40 -> Color(0xFF2E9E4F); ms < 100 -> Color(0xFFD99A00); else -> Color(0xFFD9534F) }
             Text("●", color = color)
@@ -211,14 +214,14 @@ private fun CustomDialog(onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     val server = parse(address, name)
     AlertDialog(
-        onClose, title = { Text("DNS sendiri") },
-        confirmButton = { Button({ Settings.update { copy(customDns = customDns + server!!.json, dns = server.id) }; onClose() }, enabled = server != null) { Text("Guna") } },
-        dismissButton = { TextButton(onClose) { Text("Batal") } },
+        onClose, title = { Text(tr("Your own DNS", "DNS sendiri")) },
+        confirmButton = { Button({ Settings.update { copy(customDns = customDns + server!!.json, dns = server.id) }; onClose() }, enabled = server != null) { Text(tr("Use", "Guna")) } },
+        dismissButton = { TextButton(onClose) { Text(tr("Cancel", "Batal")) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(address, { address = it }, label = { Text("Alamat") }, singleLine = true, isError = address.isNotBlank() && server == null)
-                Text("https://contoh.com/dns-query (DoH), tls://contoh.com (DoT), atau 1.1.1.1", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(name, { name = it }, label = { Text("Nama") }, singleLine = true)
+                OutlinedTextField(address, { address = it }, label = { Text(tr("Address", "Alamat")) }, singleLine = true, isError = address.isNotBlank() && server == null)
+                Text(tr("https://example.com/dns-query (DoH), tls://example.com (DoT), or 1.1.1.1", "https://contoh.com/dns-query (DoH), tls://contoh.com (DoT), atau 1.1.1.1"), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(name, { name = it }, label = { Text(tr("Name", "Nama")) }, singleLine = true)
             }
         },
     )

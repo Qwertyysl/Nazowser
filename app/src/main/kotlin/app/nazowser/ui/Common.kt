@@ -34,6 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.nazowser.App
+import app.nazowser.core.count
+import app.nazowser.core.tr
+import app.nazowser.download.Download
 import java.util.Locale
 
 fun size(bytes: Long): String = Formatter.formatFileSize(App.it, bytes)
@@ -41,19 +44,30 @@ fun speed(perSecond: Long) = if (perSecond > 0) size(perSecond) + "/s" else "–
 fun ago(time: Long, now: Long = System.currentTimeMillis()): String {
     val minutes = (now - time) / 60_000
     return when {
-        minutes < 1 -> "baru sahaja"
-        minutes < 60 -> "$minutes minit lalu"
-        minutes < 24 * 60 -> "${minutes / 60} jam lalu"
-        minutes < 48 * 60 -> "semalam"
-        minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)} hari lalu"
+        minutes < 1 -> tr("just now", "baru sahaja")
+        minutes < 60 -> tr("$minutes min ago", "$minutes minit lalu")
+        minutes < 24 * 60 -> tr("${minutes / 60} h ago", "${minutes / 60} jam lalu")
+        minutes < 48 * 60 -> tr("yesterday", "semalam")
+        minutes < 7 * 24 * 60 -> tr("${minutes / (24 * 60)} days ago", "${minutes / (24 * 60)} hari lalu")
         else -> java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(time))
     }
 }
 fun number(n: Long): String = String.format(Locale.getDefault(), "%,d", n)
 fun duration(s: Long): String = when {
-    s >= 3600 -> "${s / 3600}j ${s % 3600 / 60}m"
+    s >= 3600 -> tr("${s / 3600}h ${s % 3600 / 60}m", "${s / 3600}j ${s % 3600 / 60}m")
     s >= 60 -> "${s / 60}m ${s % 60}s"
     else -> "${s}s"
+}
+/** "Finished in 23 seconds"; `null` for downloads from before this was timed. */
+fun finishedIn(d: Download): String? {
+    if (d.took <= 0) return null
+    val s = ((d.took + 500) / 1000).coerceAtLeast(1)
+    val time = when {
+        s < 60 -> count(s.toInt(), "second", "saat")
+        s < 3600 -> "${s / 60} min" + if (s % 60 > 0) " ${s % 60} " + tr("sec", "saat") else ""
+        else -> "${s / 3600} " + tr("h", "jam") + " ${s % 3600 / 60} min"
+    }
+    return tr("Finished in ", "Siap dalam ") + time
 }
 
 fun Context.copy(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
@@ -89,7 +103,7 @@ fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
 @Composable
 fun Bar(title: String, onBack: () -> Unit, back: ImageVector = Icons.Back, actions: @Composable RowScope.() -> Unit = {}) = TopAppBar(
     title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-    navigationIcon = { Action(back, "Kembali", onClick = onBack) },
+    navigationIcon = { Action(back, tr("Back", "Kembali"), onClick = onBack) },
     actions = actions,
     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
 )

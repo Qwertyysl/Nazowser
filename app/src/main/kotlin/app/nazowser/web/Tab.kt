@@ -6,10 +6,13 @@ import android.webkit.WebChromeClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.nazowser.core.tr
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** What the page is playing. Times are in milliseconds. */
 data class Media(
@@ -34,6 +37,9 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     var blocked by mutableIntStateOf(0); private set
+    /** Pictures that came smaller on this page, and the bytes that is known to have saved. */
+    var light by mutableIntStateOf(0); private set
+    var spared by mutableLongStateOf(0L); private set
     var media by mutableStateOf<Media?>(null)
     var desktop by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -72,20 +78,31 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     private val counter = AtomicInteger()
     /** What was blocked on this page, and how often. */
     val sites = ConcurrentHashMap<String, Int>()
-    private val post = Runnable { blocked = counter.get() }
+    private val lighter = AtomicInteger()
+    private val bytes = AtomicLong()
+    private val post = Runnable { blocked = counter.get(); light = lighter.get(); spared = bytes.get() }
 
     /** Counts a blocked request; callable from any thread. */
     fun count(site: String) {
         counter.incrementAndGet()
         sites.merge(site, 1, Int::plus)
+        show()
+    }
+    /** Counts a picture that came smaller; callable from any thread. */
+    fun lighten(saved: Long) {
+        lighter.incrementAndGet()
+        bytes.addAndGet(saved)
+        show()
+    }
+    private fun show() {
         Tabs.main.removeCallbacks(post)
         Tabs.main.postDelayed(post, 100)
     }
-    fun resetCount() { counter.set(0); sites.clear(); post.run() }
+    fun resetCount() { counter.set(0); sites.clear(); lighter.set(0); bytes.set(0); post.run() }
 
     fun closePopup() = Tabs.main.post { Tabs.close(this, undo = false) }
 
-    val shownTitle get() = if (home) "Laman utama" else title.ifBlank { hostOf(url).ifEmpty { url } }
+    val shownTitle get() = if (home) tr("Home", "Laman utama") else title.ifBlank { hostOf(url).ifEmpty { url } }
 
     fun load(input: String) {
         // Do not show the page from before as if it were the new one.

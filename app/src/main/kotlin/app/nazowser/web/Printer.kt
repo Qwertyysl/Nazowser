@@ -9,6 +9,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import app.nazowser.core.tr
 
 /** WebView leaves printing to the app; this hands pages to Android's print screen, which also saves PDFs. */
 object Printer {
@@ -46,6 +47,6 @@ object Printer {
                 override fun onWrite(pages: Array<PageRange>, to: ParcelFileDescriptor, cancel: CancellationSignal, reply: WriteResultCallback) = inner.onWrite(pages, to, cancel, reply)
                 override fun onFinish() { inner.onFinish(); done() }
             }, null)
-        }.onFailure { Prompts.message.value = "Telefon ini tak dapat mencetak" }.isSuccess
+        }.onFailure { Prompts.message.value = tr("This phone cannot print", "Telefon ini tak dapat mencetak") }.isSuccess
     }
 }

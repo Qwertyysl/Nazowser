@@ -31,7 +31,7 @@ object Db {
     val formulas = MutableStateFlow<List<Formula>>(emptyList())
 
     fun init(context: Context) {
-        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 6) {
+        helper = object : SQLiteOpenHelper(context, "nazowser.db", null, 7) {
             override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT NOT NULL, time INTEGER NOT NULL, visits INTEGER NOT NULL)")
@@ -44,7 +44,7 @@ object Db {
                         "file TEXT NOT NULL, headers TEXT NOT NULL, connections INTEGER NOT NULL, total INTEGER NOT NULL, done INTEGER NOT NULL, " +
                         "normal INTEGER NOT NULL, boosted INTEGER NOT NULL, state TEXT NOT NULL, error TEXT, time INTEGER NOT NULL)"
                 )
-                onUpgrade(db, 1, 6)
+                onUpgrade(db, 1, 7)
                 listOf(
                     Triple("YouTube", "https://m.youtube.com/", 0xFFE53935), Triple("Google", "https://www.google.com/", 0xFF1E88E5),
                     Triple("Facebook", "https://m.facebook.com/", 0xFF3949AB), Triple("WhatsApp", "https://web.whatsapp.com/", 0xFF00897B),
@@ -64,6 +64,7 @@ object Db {
                 // Only where it is still as it came: the user may have made it their own.
                 if (old == 4) db.execSQL("UPDATE formulas SET text=? WHERE text=?", arrayOf(COTRA_WET, COTRA_WET_4))
                 if (old < 6) db.execSQL("CREATE TABLE inputs(site TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, n INTEGER NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(site,field,value)) WITHOUT ROWID")
+                if (old < 7) db.execSQL("ALTER TABLE downloads ADD COLUMN took INTEGER NOT NULL DEFAULT 0")
             }
         }
         io.execute { loadDials(); loadBookmarks(); loadFormulas() }

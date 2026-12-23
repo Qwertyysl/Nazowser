@@ -10,6 +10,8 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import app.nazowser.App
+import app.nazowser.core.tr
+import app.nazowser.download.Download
 import app.nazowser.download.Offer
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -17,13 +19,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object Prompts {
     class Link(val url: String?, val image: String?, val title: String, val tab: Tab)
     data class Skipped(val category: String, val seconds: Int, val at: Long)
-    class Ask(val text: String, val android: List<String>, val title: String = "Kebenaran", val yes: String = "Benarkan", val no: String = "Tolak", val answer: (Boolean) -> Unit)
+    class Ask(val text: String, val android: List<String>, val title: String = tr("Permission", "Kebenaran"), val yes: String = tr("Allow", "Benarkan"), val no: String = tr("Deny", "Tolak"), val answer: (Boolean) -> Unit)
     class Login(val host: String, val answer: (Pair<String, String>?) -> Unit)
     enum class Kind { ALERT, CONFIRM, PROMPT, LEAVE }
     /** A page's `alert`, `confirm` or `prompt`. The page stands still until it is answered. */
     class Dialog(val tab: Tab, val host: String, val kind: Kind, val text: String, val start: String, val answer: (String?) -> Unit)
-    /** A download that began or is done, for the note that opens the download list. */
-    class Notice(val name: String, val done: Boolean)
+    /** A download that began or, with `file`, is done. `more`: others that were done just before. */
+    class Notice(val name: String, val file: Download? = null, val more: Int = 0)
     class Files(val intent: Intent, val done: (Array<Uri>?) -> Unit)
 
     val link = MutableStateFlow<Link?>(null)
@@ -49,8 +51,8 @@ object Prompts {
     fun permission(request: PermissionRequest) {
         val names = request.resources.mapNotNull {
             when (it) {
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "mikrofon" to Manifest.permission.RECORD_AUDIO
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "kamera" to Manifest.permission.CAMERA
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> tr("the microphone", "mikrofon") to Manifest.permission.RECORD_AUDIO
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> tr("the camera", "kamera") to Manifest.permission.CAMERA
                 else -> null
             }
         }
@@ -59,18 +61,18 @@ object Prompts {
             if (request.resources.all { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }) request.grant(request.resources) else request.deny()
             return
         }
-        replace(Ask("${request.origin.host} mahu guna ${names.joinToString(" dan ") { it.first }}.", names.map { it.second }) { yes ->
+        replace(Ask(names.joinToString(tr(" and ", " dan ")) { it.first }.let { tr("${request.origin.host} wants to use $it.", "${request.origin.host} mahu guna $it.") }, names.map { it.second }) { yes ->
             if (yes) request.grant(request.resources) else request.deny()
         })
     }
 
     fun location(origin: String, callback: GeolocationPermissions.Callback) =
-        replace(Ask("${hostOf(origin)} mahu tahu lokasi kau.", listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        replace(Ask(tr("${hostOf(origin)} wants to know your location.", "${hostOf(origin)} mahu tahu lokasi kau."), listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
             callback.invoke(origin, it, false)
         })
 
     fun resubmit(answer: (Boolean) -> Unit) =
-        replace(Ask("Laman ini hasil daripada borang yang kau hantar. Untuk muat semula, borang itu perlu dihantar sekali lagi.", emptyList(), "Hantar semula borang?", "Hantar", "Batal", answer))
+        replace(Ask(tr("This page is the result of a form you sent. To reload it, the form has to be sent once more.", "Laman ini hasil daripada borang yang kau hantar. Untuk muat semula, borang itu perlu dihantar sekali lagi."), emptyList(), tr("Send the form again?", "Hantar semula borang?"), tr("Send", "Hantar"), tr("Cancel", "Batal"), answer))
 
     fun login(host: String, answer: (Pair<String, String>?) -> Unit) { login.value?.answer?.invoke(null); login.value = Login(host, answer) }
 
@@ -90,11 +92,11 @@ object Prompts {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         intent.removeFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         val fallback = intent.getStringExtra("browser_fallback_url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-        replace(Ask("${hostOf(tab.url).ifEmpty { "Laman ini" }} mahu buka app lain.", emptyList()) { yes ->
+        replace(Ask(hostOf(tab.url).ifEmpty { tr("This page", "Laman ini") } + tr(" wants to open another app.", " mahu buka app lain."), emptyList()) { yes ->
             if (!yes) return@Ask
             try { App.it.startActivity(intent) } catch (_: ActivityNotFoundException) {
-                if (fallback != null) tab.load(fallback) else message.value = "Tiada app untuk pautan ini"
-            } catch (_: SecurityException) { message.value = "App itu tidak boleh dibuka" }
+                if (fallback != null) tab.load(fallback) else message.value = tr("No app for this link", "Tiada app untuk pautan ini")
+            } catch (_: SecurityException) { message.value = tr("That app cannot be opened", "App itu tidak boleh dibuka") }
         })
     }
 

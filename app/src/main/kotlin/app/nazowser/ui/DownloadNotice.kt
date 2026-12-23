@@ -10,6 +10,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,12 +26,14 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.nazowser.core.tr
 import app.nazowser.download.Downloads
 import app.nazowser.web.Prompts
 import kotlinx.coroutines.delay
@@ -85,13 +89,14 @@ fun DownloadNotice(bottom: Boolean, onOpen: () -> Unit) = BoxWithConstraints(Mod
         val n = notice ?: return@LaunchedEffect
         shown = n
         visible = true
-        if (!n.done && menuAt != null) {
+        if (n.file == null && menuAt != null) {
             way.snapTo(0f)
             way.animateTo(1f, tween(800, easing = FastOutSlowInEasing))
             landing.animateTo(1.35f, tween(110))
             landing.animateTo(1f, tween(260))
         }
-        delay(3000)
+        // Long enough to be seen and tapped after looking away.
+        delay(if (n.file == null) 3000 else 30_000)
         visible = false
         Prompts.notice.value = null
     }
@@ -102,13 +107,26 @@ fun DownloadNotice(bottom: Boolean, onOpen: () -> Unit) = BoxWithConstraints(Mod
     ) {
         val n = shown ?: return@AnimatedVisibility
         Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), c.primaryContainer, shadowElevation = 6.dp) {
-            Row(Modifier.clickable { visible = false; Prompts.notice.value = null; onOpen() }.padding(12.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).background(c.primary, CircleShape), Alignment.Center) { Icon(if (n.done) Icons.Check else Icons.Download, null, tint = c.onPrimary) }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(if (n.done) "Siap dimuat turun" else "Memuat turun", style = MaterialTheme.typography.labelMedium, color = c.onPrimaryContainer)
-                    Text(n.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall, color = c.onPrimaryContainer)
+            val close = { visible = false; Prompts.notice.value = null }
+            val file = n.file
+            Column(Modifier.clickable { close(); onOpen() }.padding(12.dp, 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).background(c.primary, CircleShape), Alignment.Center) { Icon(if (file != null) Icons.Check else Icons.Download, null, tint = c.onPrimary) }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(if (file != null) tr("Download finished", "Siap dimuat turun") else tr("Downloading", "Memuat turun"), style = MaterialTheme.typography.labelMedium, color = c.onPrimaryContainer)
+                        Text(n.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall, color = c.onPrimaryContainer)
+                        if (file != null) Text(
+                            listOfNotNull(finishedIn(file), size(file.total), if (n.more > 0) tr("and ${n.more} more", "dan ${n.more} lagi") else null).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = c.onPrimaryContainer,
+                        )
+                    }
+                    if (file != null) IconButton(close) { Icon(Icons.Close, tr("Close", "Tutup"), tint = c.onPrimaryContainer) }
+                    else Text(tr("View", "Lihat"), Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = c.primary)
                 }
-                Text("Lihat", Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = c.primary)
+                if (file != null) Row(Modifier.align(Alignment.End).padding(top = 6.dp), Arrangement.spacedBy(8.dp)) {
+                    TextButton({ close(); onOpen() }) { Text(tr("All downloads", "Semua muat turun")) }
+                    if (remember(file.id) { Downloads.canOpen(file) }) Button({ close(); Downloads.open(file) }) { Text(tr("Open", "Buka")) }
+                }
             }
         }
     }

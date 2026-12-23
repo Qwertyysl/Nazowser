@@ -67,6 +67,7 @@ import app.nazowser.core.Calc
 import app.nazowser.core.Db
 import app.nazowser.core.Formula
 import app.nazowser.core.Settings
+import app.nazowser.core.tr
 import app.nazowser.web.Prompts
 import app.nazowser.web.Tabs
 import kotlinx.coroutines.launch
@@ -137,7 +138,7 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
                     if (along > 24f || out.value > 0f) scope.launch { out.snapTo((along / wide).coerceIn(0f, 1f)) } else grip = (grip + by.y).coerceIn(0f, tall)
                 }
             }
-            .clickable(onClickLabel = "Buka kalkulator") { CalcState.open = true }.semantics { contentDescription = "Kalkulator" },
+            .clickable(onClickLabel = tr("Open calculator", "Buka kalkulator")) { CalcState.open = true }.semantics { contentDescription = tr("Calculator", "Kalkulator") },
         contentAlignment = Alignment.CenterEnd,
     ) {
         Box(Modifier.width(18.dp).height(56.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = .85f), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)), contentAlignment = Alignment.Center) {
@@ -182,15 +183,15 @@ private fun Panel(bar: Modifier) {
     val left = results.filter { (n, r) -> Calc.leftover(n) && r.getOrNull().let { it != null && it.signum() != 0 } }
     /** A part of a pack can't be keyed in: better no number than a wrong one. */
     val rest = results.getOrNull(CalcState.result)?.first?.let { n -> left.find { it.first == n || Calc.leftoverOf(it.first, n) } }?.second?.getOrNull()
-    val wrong = if (rest != null && answer != null && answer.stripTrailingZeros().scale() > 0) "tak genap, baki ${Calc.show(rest)}" else null
+    val wrong = if (rest != null && answer != null && answer.stripTrailingZeros().scale() > 0) tr("not even, ${Calc.show(rest)} left over", "tak genap, baki ${Calc.show(rest)}") else null
     Column(Modifier.padding(8.dp)) {
         Row(bar.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Pill("Kira", f == null) { CalcState.pick(null) }
+                Pill(tr("Calculate", "Kira"), f == null) { CalcState.pick(null) }
                 formulas.forEach { Pill(it.name, f?.id == it.id) { if (f?.id == it.id) editing = it else CalcState.pick(it) } }
                 Pill("+ Formula", false) { editing = Formula(0, "", "") }
             }
-            Box(Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).clickable { CalcState.open = false }.semantics { contentDescription = "Tutup kalkulator" }, Alignment.Center) { Icon(Icons.Close, null, Modifier.size(18.dp)) }
+            Box(Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).clickable { CalcState.open = false }.semantics { contentDescription = tr("Close calculator", "Tutup kalkulator") }, Alignment.Center) { Icon(Icons.Close, null, Modifier.size(18.dp)) }
         }
         if (f == null) {
             Column(Modifier.fillMaxWidth().padding(8.dp, 6.dp), horizontalAlignment = Alignment.End) {
@@ -214,7 +215,7 @@ private fun Panel(bar: Modifier) {
                     val over = left.find { it.first == n || Calc.leftoverOf(it.first, n) }?.second?.getOrNull()
                     val color = if (over != null || r.isFailure) c.error else c.primary
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { CalcState.result = i }.padding(8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (over == null || Calc.leftover(n)) n else "baki ${Calc.show(over)} · $n", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = color)
+                        Text(if (over == null || Calc.leftover(n)) n else tr("${Calc.show(over)} left over · $n", "baki ${Calc.show(over)} · $n"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = color)
                         val main = i == CalcState.result && r.isSuccess
                         Text(r.fold({ it?.let(Calc::show) ?: "–" }, { it.message.orEmpty() }), style = if (main) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color)
                     }
@@ -233,14 +234,14 @@ private fun Panel(bar: Modifier) {
             }
         }
         Row(Modifier.padding(top = 2.dp), Arrangement.spacedBy(4.dp)) {
-            Key("Salin", Modifier.weight(1f), answer != null) {
-                if (wrong != null) Prompts.message.value = "Tak disalin: $wrong"
-                else answer?.let { context.copy(Calc.plain(it)); Prompts.message.value = "Disalin: ${Calc.show(it)}" }
+            Key(tr("Copy", "Salin"), Modifier.weight(1f), answer != null) {
+                if (wrong != null) Prompts.message.value = tr("Not copied: $wrong", "Tak disalin: $wrong")
+                else answer?.let { context.copy(Calc.plain(it)); Prompts.message.value = tr("Copied: ${Calc.show(it)}", "Disalin: ${Calc.show(it)}") }
             }
-            Key("Isi", Modifier.weight(1f), answer != null && !Tabs.current.home) {
+            Key(tr("Fill in", "Isi"), Modifier.weight(1f), answer != null && !Tabs.current.home) {
                 // Into the field chosen on the page.
-                if (wrong != null) Prompts.message.value = "Tak diisi: $wrong"
-                else answer?.let { a -> Tabs.current.view?.insert(Calc.plain(a)) { ok -> if (!ok) Prompts.message.value = "Tekan ruang yang nak diisi di laman dahulu" } }
+                if (wrong != null) Prompts.message.value = tr("Not filled in: $wrong", "Tak diisi: $wrong")
+                else answer?.let { a -> Tabs.current.view?.insert(Calc.plain(a)) { ok -> if (!ok) Prompts.message.value = tr("First tap the field on the page to fill in", "Tekan ruang yang nak diisi di laman dahulu") } }
             }
             Key(if (f == null) "=" else "↓", Modifier.weight(1f), if (f == null) answer != null else names.size > 1, true) {
                 if (f == null) answer?.let { CalcState.sum = Calc.plain(it).replace('-', '−') } else CalcState.go((CalcState.at + 1) % names.size)
@@ -268,7 +269,7 @@ private fun Key(text: String, modifier: Modifier, enabled: Boolean = true, stron
         modifier.height(38.dp).clip(RoundedCornerShape(12.dp))
             .background(if (strong) c.primary else if (digit) c.surfaceContainerHighest else c.secondaryContainer)
             .clickable(enabled) { haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap); onClick() }
-            .semantics { contentDescription = when (text) { "⌫" -> "Padam satu"; "C" -> "Kosongkan"; "↓" -> "Ruang seterusnya"; else -> text } },
+            .semantics { contentDescription = when (text) { "⌫" -> tr("Delete one", "Padam satu"); "C" -> tr("Clear", "Kosongkan"); "↓" -> tr("Next field", "Ruang seterusnya"); else -> text } },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -286,28 +287,28 @@ private fun FormulaDialog(f: Formula, onClose: (Formula?) -> Unit) {
     val inputs = remember(text) { runCatching { Calc.inputs(text) } }
     AlertDialog(
         { onClose(null) },
-        title = { Text(if (f.id == 0L) "Formula baru" else "Ubah formula") },
+        title = { Text(if (f.id == 0L) tr("New formula", "Formula baru") else tr("Edit formula", "Ubah formula")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nama") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(tr("Name", "Nama")) }, singleLine = true)
                 OutlinedTextField(
                     text, { text = it }, Modifier.fillMaxWidth(), label = { Text("Formula") }, minLines = 3, isError = text.isNotBlank() && inputs.isFailure,
                     placeholder = { Text("harga jual = kos / (1 - margin%)\nuntung = harga jual - kos") },
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false),
                 )
                 Text(
-                    if (text.isBlank()) "Satu kiraan sebaris. Perkataan yang kau tulis jadi ruang untuk diisi. Boleh guna + - * / ^ % ( ), bundar(x, 2), sen5(x), atas, bawah, baki(x, y), min, max dan jika(a > b, x, y). Nilai biasa: pcs sebundle[50]. Jawapan bernama \"baki kotak\" jadi amaran merah pada jawapan \"kotak\" bila bukan 0."
-                    else inputs.fold({ if (it.isEmpty()) "Tiada ruang untuk diisi" else "Ruang diisi: " + it.joinToString(", ") { i -> i.name + if (i.usual.isEmpty()) "" else " (${i.usual})" } }, { it.message.orEmpty() }),
+                    if (text.isBlank()) tr("One sum per line. The words you write become fields to fill in. You can use + - * / ^ % ( ), round(x, 2), sen5(x), ceil, floor, baki(x, y) for what is left over, min, max and if(a > b, x, y). Usual value: pcs per bundle[50]. An answer named \"baki box\" becomes a red warning on the answer \"box\" when it is not 0.", "Satu kiraan sebaris. Perkataan yang kau tulis jadi ruang untuk diisi. Boleh guna + - * / ^ % ( ), bundar(x, 2), sen5(x), atas, bawah, baki(x, y), min, max dan jika(a > b, x, y). Nilai biasa: pcs sebundle[50]. Jawapan bernama \"baki kotak\" jadi amaran merah pada jawapan \"kotak\" bila bukan 0.")
+                    else inputs.fold({ if (it.isEmpty()) tr("No fields to fill in", "Tiada ruang untuk diisi") else tr("Fields: ", "Ruang diisi: ") + it.joinToString(", ") { i -> i.name + if (i.usual.isEmpty()) "" else " (${i.usual})" } }, { it.message.orEmpty() }),
                     style = MaterialTheme.typography.bodySmall, color = if (text.isNotBlank() && inputs.isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
-            Button({ val saved = f.copy(name = name.trim(), text = text.trim()); Db.saveFormula(saved); onClose(saved) }, enabled = name.isNotBlank() && inputs.isSuccess) { Text("Simpan") }
+            Button({ val saved = f.copy(name = name.trim(), text = text.trim()); Db.saveFormula(saved); onClose(saved) }, enabled = name.isNotBlank() && inputs.isSuccess) { Text(tr("Save", "Simpan")) }
         },
         dismissButton = {
-            if (f.id != 0L) TextButton({ Db.removeFormula(f.id); onClose(f.copy(text = "")) }) { Text("Buang") }
-            TextButton({ onClose(null) }) { Text("Batal") }
+            if (f.id != 0L) TextButton({ Db.removeFormula(f.id); onClose(f.copy(text = "")) }) { Text(tr("Remove", "Buang")) }
+            TextButton({ onClose(null) }) { Text(tr("Cancel", "Batal")) }
         },
     )
 }

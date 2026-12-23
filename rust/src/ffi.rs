@@ -172,6 +172,15 @@ native! {
         }
     }
 
+    // As fetchImage, from the compression service. Null when it should not, or could not.
+    Java_app_nazowser_core_Native_lightImage(env, url: JString<'l>, max: jint, cache: JString<'l>) -> JByteArray<'l> {
+        let (url, cache) = (url.try_to_string(env)?, cache.try_to_string(env)?);
+        match rt().block_on(saver::light(&url, max as u32, Path::new(&cache))) {
+            Ok((head, body)) => env.byte_array_from_slice(&[&(head.len() as u32).to_le_bytes(), &head[..], &body].concat()),
+            Err(_) => Ok(JByteArray::default()),
+        }
+    }
+
     Java_app_nazowser_core_Native_takeSaved(_env) -> jlong { Ok(saver::take_saved() as jlong) }
 
     Java_app_nazowser_core_Native_trimCache(env, cache: JString<'l>) -> () {
