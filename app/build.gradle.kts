@@ -58,6 +58,7 @@ abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : 
     @get:Input abstract val ndk: Property<String>
     @get:Input abstract val minSdk: Property<Int>
     @get:Internal abstract val sdk: DirectoryProperty
+    @get:Input abstract val profile: Property<String>
     @get:OutputDirectory abstract val out: DirectoryProperty
 
     @TaskAction
@@ -68,24 +69,26 @@ abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : 
             environment("ANDROID_NDK_HOME", sdk.get().dir("ndk/${ndk.get()}").asFile.path)
             commandLine(
                 listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
-                    listOf("-P", minSdk.get().toString(), "-o", out.get().asFile.path, "build", "--release")
+                    listOf("-P", minSdk.get().toString(), "-o", out.get().asFile.path, "build", "--profile", profile.get())
             )
         }
     }
 }
 
-val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
-    val rust = rootProject.layout.projectDirectory.dir("rust")
-    crate = rust
-    sources.from(rust.dir("src"), rust.file("Cargo.toml"), rust.file("Cargo.lock"))
-    abis = providers.gradleProperty("nazo.abis").orElse("arm64-v8a,armeabi-v7a,x86_64").map { it.split(',') }
-    ndk = android.ndkVersion
-    minSdk = 30
-    sdk = androidComponents.sdkComponents.sdkDirectory
-}
-
 androidComponents.onVariants { variant ->
-    variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdk::out)
+    val name = variant.name.replaceFirstChar(Char::uppercase)
+    val cargo = tasks.register<CargoNdk>("cargoNdk$name") {
+        val rust = rootProject.layout.projectDirectory.dir("rust")
+        crate = rust
+        sources.from(rust.dir("src"), rust.file("Cargo.toml"), rust.file("Cargo.lock"))
+        abis = providers.gradleProperty("nazo.abis").orElse("arm64-v8a,armeabi-v7a,x86_64").map { it.split(',') }
+        ndk = android.ndkVersion
+        minSdk = 30
+        // `host` is optimised too, but skips the slow link-time step.
+        profile = if (variant.debuggable) "host" else "release"
+        sdk = androidComponents.sdkComponents.sdkDirectory
+    }
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(cargo, CargoNdk::out)
 }
 
 dependencies {

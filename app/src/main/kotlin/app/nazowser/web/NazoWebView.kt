@@ -41,6 +41,9 @@ import org.json.JSONObject
 
 private fun has(feature: String) = WebViewFeature.isFeatureSupported(feature)
 
+/** False on WebViews too old for our page scripts: requests are still blocked, the rest is not there. */
+val scriptsSupported by lazy { has(WebViewFeature.DOCUMENT_START_SCRIPT) && has(WebViewFeature.WEB_MESSAGE_LISTENER) }
+
 /** The page view. All dependence on Android's WebView engine is in this file. */
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
 class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: Tab) : WebView(wrapper) {
@@ -50,6 +53,9 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     private val scriptlets = LinkedHashMap<String, ScriptHandler?>(16, 0.75f, true)
 
     init {
+        if (BuildConfig.DEBUG) android.util.Log.i("Nazowser", "WebView ${WebViewCompat.getCurrentWebViewPackage(App.it)?.versionName}: " + listOf(
+            WebViewFeature.DOCUMENT_START_SCRIPT, WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.PROXY_OVERRIDE, WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD, WebViewFeature.MULTI_PROFILE,
+        ).joinToString { "$it=${has(it)}" })
         setBackgroundColor(Color.TRANSPARENT)
         isNestedScrollingEnabled = true
         overScrollMode = View.OVER_SCROLL_NEVER
@@ -154,7 +160,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     // ---- Scripts --------------------------------------------------------
 
     fun installScripts(url: String) {
-        if (!has(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (!scriptsSupported) return
         val p = Settings.now
         val config = JSONObject()
             .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
@@ -188,7 +194,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     }
 
     private fun register(origin: String) {
-        if (!has(WebViewFeature.DOCUMENT_START_SCRIPT) || scriptlets.containsKey(origin)) return
+        if (!scriptsSupported || scriptlets.containsKey(origin)) return
         val code = Blocker.cosmetics("$origin/")?.optString("script").orEmpty()
         scriptlets[origin] = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(this, code, setOf(origin)) }.getOrNull()
         while (scriptlets.size > 24) scriptlets.entries.first().let { it.value?.remove(); scriptlets.remove(it.key) }
@@ -221,8 +227,10 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
     private val world by lazy { WebViewCompat.getExecutionWorld(view, "nazowser") }
 
     fun install() {
+        // content.js takes the port away from the page; without it, no port.
+        if (!scriptsSupported) return
         if (isolated) WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), world, this)
-        else if (has(WebViewFeature.WEB_MESSAGE_LISTENER)) WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), this)
+        else WebViewCompat.addWebMessageListener(view, "nazo", setOf("*"), this)
     }
     fun addScript(code: String): ScriptHandler =
         if (isolated) WebViewCompat.addJavaScriptOnEvent(view, code, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, setOf("*"), world)

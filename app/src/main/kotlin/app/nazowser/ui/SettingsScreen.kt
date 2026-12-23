@@ -68,6 +68,7 @@ import app.nazowser.core.TabStrip
 import app.nazowser.core.Theme
 import app.nazowser.web.Blocker
 import app.nazowser.web.Tabs
+import app.nazowser.web.scriptsSupported
 import java.io.File
 
 @Composable
@@ -82,6 +83,11 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, onDns: () -> Unit) {
         LazyColumn(Modifier.padding(inner).fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (!isDefault && roles.isRoleAvailable(RoleManager.ROLE_BROWSER)) item {
                 Button({ askRole.launch(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER)) }, Modifier.fillMaxWidth()) { Text("Jadikan browser utama") }
+            }
+            if (!scriptsSupported) item {
+                Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.errorContainer) {
+                    Text("Android System WebView telefon ini terlalu lama. Iklan masih disekat, tetapi langkau penaja, buang iklan YouTube dan main di latar tidak berfungsi. Kemas kini WebView di Play Store.", Modifier.padding(20.dp))
+                }
             }
             item {
                 Section("Rupa", Icons.Palette) {

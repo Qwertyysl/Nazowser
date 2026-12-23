@@ -19,10 +19,11 @@ static ENGINE: ArcSwapOption<Engine> = ArcSwapOption::const_empty();
 const TRUSTED_PREFIX: &str = "ublock-";
 const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 
-/// uBO has this rule for www.youtube.com only; on the other hosts it counts on
-/// responses going through `JSON.parse`.
+/// uBO has this rule for www.youtube.com. Its rules for the other hosts only
+/// catch responses the page reads through `JSON.parse`, not `Response.json()`.
 const OWN: &str = "m.youtube.com,music.youtube.com,youtube-nocookie.com##+js(json-prune-fetch-response, adPlacements adSlots playerAds \
-    playerResponse.adPlacements playerResponse.adSlots playerResponse.playerAds, , propsToMatch, /\\/(player|get_watch)(\\?|$)/)";
+    playerResponse.adPlacements playerResponse.adSlots playerResponse.playerAds [].playerResponse.adPlacements [].playerResponse.adSlots \
+    [].playerResponse.playerAds, , propsToMatch, /\\/player(\\?|$)/)";
 
 /// Conditions for uBO's `!#if`. We behave like uBO on Chromium for Android,
 /// except that we cannot rewrite response bodies (`cap_html_filtering`), so

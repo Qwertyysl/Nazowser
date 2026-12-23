@@ -46,7 +46,12 @@ fn youtube_gets_its_scriptlets() {
     load();
     let c = filters::cosmetics("https://m.youtube.com/watch?v=dQw4w9WgXcQ");
     // For tools/test-scripts.mjs, which runs them in a real browser.
-    if let Ok(path) = std::env::var("NAZO_DUMP") { fs::write(path, &c.script).unwrap(); }
+    if let Ok(dir) = std::env::var("NAZO_DUMP") {
+        fs::create_dir_all(&dir).unwrap();
+        for host in ["m.youtube.com", "www.youtube.com"] {
+            fs::write(format!("{dir}/{host}.js"), filters::cosmetics(&format!("https://{host}/")).script).unwrap();
+        }
+    }
     for needle in ["adPlacements", "playerAds", "adSlots", "jsonPrune(", "setConstant(", "jsonPruneFetchResponse(", "jsonEditFetchResponse("] {
         assert!(c.script.contains(needle), "missing {needle}");
     }

@@ -1,6 +1,6 @@
 // Runs the injected scripts in Chromium against made-up YouTube pages:
-//   (cd rust && NAZO_DUMP=/tmp/yt.js cargo test --test filters)
-//   node tools/test-scripts.mjs /tmp/yt.js
+//   (cd rust && NAZO_DUMP=/tmp/yt cargo test --test filters)
+//   node tools/test-scripts.mjs /tmp/yt
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(execSync('npm root -g').toString().trim() + '/playwright')); }
 const js = name => readFileSync(new URL(`../app/src/main/assets/js/${name}.js`, import.meta.url), 'utf8');
-const scriptlets = readFileSync(process.argv[2], 'utf8');
+const scriptlets = host => readFileSync(`${process.argv[2]}/${host}.js`, 'utf8');
 const config = { blocking: true, background: true, saver: true, maxHeight: 720, noAv1: true, noVp9: true, sponsor: true, cosmetics: true };
 const withConfig = s => s.replace('/*CONFIG*/{}', JSON.stringify(config));
 
@@ -54,7 +54,7 @@ const open = async (inject, page) => {
             if (m.t === 'generic') say({ t: 'css', css: '' });
             if (m.t === 'segments') say({ t: 'segments', id: m.id, list: [ { start: 2, end: 20, category: 'sponsor' }, { start: 21, end: 30, category: 'intro' } ] });
         } }; globalThis.nazo = port;`);
-        for (const s of [ withConfig(js('page')), withConfig(js('content')), scriptlets ]) await p.addInitScript({ content: s });
+        for (const s of [ withConfig(js('page')), withConfig(js('content')), scriptlets(new URL(page).host) ]) await p.addInitScript({ content: s });
     }
     await p.goto(page);
     await p.evaluate(() => ready);
@@ -69,6 +69,7 @@ const ads = p => p.evaluate(async () => {
 });
 
 const watch = 'https://m.youtube.com/watch?v=dQw4w9WgXcQ';
+const clean = { page: [], fetch: [], xhr: [], ok: true };
 const checks = {
     async 'the made-up page has ads without us'() {
         const { p } = await open(false, watch);
@@ -77,9 +78,17 @@ const checks = {
     },
     async 'ads are removed, the video is not'() {
         const { p, errors } = await open(true, watch);
-        assert.deepEqual(await ads(p), { page: [], fetch: [], xhr: [], ok: true });
+        assert.deepEqual(await ads(p), clean);
         assert.deepEqual(errors, []);
         assert.deepEqual(await p.evaluate(() => [ typeof safeSelf, typeof setConstant, typeof scriptletGlobals ]), [ 'undefined', 'undefined', 'undefined' ]);
+    },
+    async 'the same on the desktop site'() {
+        const { p, errors } = await open(true, watch.replace('//m.', '//www.'));
+        // uBO leaves `playerAds` in later responses here: alone it shows nothing.
+        const a = await ads(p);
+        for (const k of [ 'fetch', 'xhr' ]) a[k] = a[k].filter(x => x !== 'playerAds');
+        assert.deepEqual(a, clean);
+        assert.deepEqual(errors, []);
     },
     async 'elements hide despite the page policy; port is out of reach'() {
         const { p } = await open(true, watch);
@@ -127,7 +136,7 @@ const checks = {
 };
 let failed = 0;
 await Promise.all(Object.entries(checks).map(async ([ name, run ]) => {
-    try { await run(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 12).join('\n     ')); }
+    try { await run(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 30).join('\n     ')); }
 }));
 await browser.close();
 process.exit(failed ? 1 : 0);

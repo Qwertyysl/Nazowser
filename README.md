@@ -1,1 +1,56 @@
 # Nazowser
+
+Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS sendiri, YouTube tanpa iklan. Android 11 ke atas.
+
+## Apa yang ada
+
+- **Sekat iklan dan penjejak** dengan enjin [adblock-rust](https://github.com/brave/adblock-rust) dan senarai uBlock Origin, EasyList, EasyPrivacy dan ABPindo. Jumlah yang disekat ditunjuk untuk setiap laman dan keseluruhan.
+- **YouTube**: iklan dibuang, intro / penaja dilangkau (data [SponsorBlock](https://sponsor.ajay.app)), audio terus main bila browser ditutup dari senarai app.
+- **Muat turun** 1 hingga 16 sambungan, kelajuan biasa dan kelajuan booster ditunjuk, sambung semula sendiri bila rangkaian putus.
+- **DNS** sendiri (DoH, DoT atau biasa) dengan bacaan ms secara langsung; yang paling laju di atas.
+- **Penjimat data**: gambar dikecilkan ikut skrin, kualiti video dihadkan.
+- **Material 3**: bar alamat dan tab di atas atau bawah, tema, warna, dail besar di laman utama.
+
+## Bagaimana ia dibina
+
+| Bahagian | Tempat |
+| --- | --- |
+| Teras Rust `nazocore`: sekatan, DNS, proxy tempatan, muat turun, gambar, SponsorBlock | `rust/` |
+| App Kotlin + Jetpack Compose | `app/src/main/kotlin/` |
+| Skrip yang masuk ke laman web | `app/src/main/assets/js/` |
+| Alat untuk kemas kini senarai sekatan dan uji skrip | `tools/` |
+
+Laman web dipaparkan oleh **Android System WebView** (Chromium), yang dikemas kini oleh Play Store. Semua kebergantungan padanya ada dalam satu fail, `web/NazoWebView.kt`.
+
+DNS yang dipilih digunakan melalui proxy di dalam telefon. Kalau DNS itu tak dapat dihubungi, laman gagal dibuka; ia tidak bertukar ke DNS sistem secara senyap. Bila DNS sendiri aktif, WebView tidak guna HTTP/3.
+
+## Bina
+
+Perlu: JDK 21, Android SDK 37 dan NDK 30.0.16248370, Rust stabil dengan `cargo-ndk` serta sasaran `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android`.
+
+```sh
+./gradlew :app:assembleRelease                            # satu APK untuk setiap ABI
+./gradlew :app:assembleDebug -Pnazo.abis=arm64-v8a        # satu ABI, lebih cepat
+```
+
+APK release ditandatangani dengan kunci debug sampai kau letak kunci sendiri dalam `app/build.gradle.kts`.
+
+## Uji
+
+```sh
+cd rust && NAZO_DUMP=/tmp/yt cargo test                   # teras
+node tools/test-scripts.mjs /tmp/yt                       # skrip laman, perlu Playwright
+tools/update-filters.sh                                   # ambil senarai sekatan terbaru
+```
+
+## Lesen dan kredit
+
+GPL-3.0 (lihat `LICENSE`), kerana scriptlet dan senarai uBlock Origin disertakan.
+
+- [uBlock Origin](https://github.com/gorhill/uBlock) dan [uAssets](https://github.com/uBlockOrigin/uAssets), GPL-3.0
+- [EasyList dan EasyPrivacy](https://easylist.to), GPL-3.0 / CC BY-SA 3.0
+- [ABPindo](https://github.com/ABPindo/indonesianadblockrules), GPL-3.0 / CC BY-SA
+- [adblock-rust](https://github.com/brave/adblock-rust), MPL-2.0
+- [SponsorBlock](https://github.com/ajayyy/SponsorBlock), data CC BY-NC-SA 4.0
+- [Hickory DNS](https://github.com/hickory-dns/hickory-dns), [reqwest](https://github.com/seanmonstar/reqwest), [rustls](https://github.com/rustls/rustls), [Tokio](https://tokio.rs), Apache-2.0 / MIT
+- [AndroidX dan Jetpack Compose](https://developer.android.com/jetpack), Apache-2.0
