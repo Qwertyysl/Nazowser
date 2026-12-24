@@ -158,6 +158,10 @@ class ScreensTest {
         ui.runOnUiThread { tab.twice!!.show(app.nazowser.web.Twice.parse("""{"rows":48,"by":"Description","columns":["Description","Item Code"],"groups":[{"name":"KOPI O 20S","at":[1,4],"color":"#ffe08a"},{"name":"BISKUT LEMAK 250G","at":[3,6,48],"color":"#a8e6b0"}]}""")) }
         ui.onNodeWithText("2 items are here more than once").assertExists()
         ui.onNodeWithText("Rows 3, 6, 48").assertExists()
+        // The page ends where the list begins.
+        ui.waitForIdle()
+        val at = IntArray(2).also { tab.view!!.getLocationInWindow(it) }
+        assertTrue(at[1] + tab.view!!.height <= ui.onNodeWithText("2 items are here more than once").fetchSemanticsNode().boundsInRoot.top)
         shot("twice-2")
         ui.runOnUiThread { tab.twice!!.show(app.nazowser.web.Twice.parse("null")) }
         ui.onNodeWithText("No list found on this page").assertExists()

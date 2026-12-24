@@ -367,6 +367,11 @@ Object.assign(checks, {
         const { p: long } = await desk(false, `<!doctype html><table>${Array.from({ length: 3000 }, (_, i) => `<tr><td>${i}<td>28${i}<td>ITEM NUMBER ${i % 2990}<td>1`).join('')}</table>`);
         const t = Date.now(); r = await twice(long, 'find');
         assert.equal(r.groups.length, 10); assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+        // The newest scan is the last row, which must still come into view above the app's list.
+        await long.setViewportSize({ width: 400, height: 380 });
+        assert.equal(await twice(long, 'go', 9, 1), 1);
+        await long.waitForFunction(() => { const b = document.querySelector('tr:last-child').getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }, null, { timeout: 3000 });
+        assert.match(await long.evaluate(() => document.querySelector('tr:last-child').style.outline), /3px/);
     },
 
     async 'a field that is tapped comes to the middle of what the keyboard leaves'() {

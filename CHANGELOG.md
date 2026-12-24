@@ -2,6 +2,10 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.1
+
+- Find duplicates shows its list below the page, so the last rows can be seen too
+
 ## 0.2.0
 
 - Updates: new versions are found, downloaded and installed from Settings, with what changed in each

@@ -25,9 +25,7 @@
         for (const g of old.groups) for (const r of g.rows) r.style.outline = '';
         row.style.setProperty('outline', '3px solid #d32f2f', 'important');
         row.style.setProperty('outline-offset', '-3px', 'important');
-        // The app's own list covers the lower half.
-        row.style.scrollMarginTop = '22vh';
-        row.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
         return b % rows.length;
     }
 

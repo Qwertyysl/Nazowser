@@ -178,9 +178,10 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageArea(tab, p)
                 if (tab.home) Home(p, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onOpen = tab::load)
-                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwicePart(tab); UsualRow(tab) }
+                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(tab); UsualRow(tab) }
             }
             Column(Modifier.ridesKeyboard()) {
+                if (top == tab) TwiceList(tab)
                 if (p.barAtBottom) bar()
                 if (p.tabStrip == TabStrip.BOTTOM) Strip()
             }
@@ -188,8 +189,9 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         if (top != tab) WindowLayer(top, p) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 PageArea(top, p)
-                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwicePart(top); UsualRow(top) }
+                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(top); UsualRow(top) }
             }
+            Column(Modifier.ridesKeyboard()) { TwiceList(top) }
         }
         if (editing) Edit(tab, p) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
         top.fullscreen?.let { v ->

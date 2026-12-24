@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,18 +32,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.tr
 import app.nazowser.web.Tab
 import app.nazowser.web.Twice
 
-/** Items that were scanned twice: a button on pages that list items, and what it found. */
+/** Pages that list items offer to look for those that were scanned twice. */
 @Composable
-fun TwicePart(tab: Tab) {
-    if (tab.home) return
-    val twice = tab.twice
-    if (twice != null) return Results(twice)
+fun TwiceButton(tab: Tab) {
+    if (tab.home || tab.twice != null) return
     var hidden by rememberSaveable(tab.id) { mutableStateOf("") }
     val page = tab.url.substringBefore('?')
     if (!tab.loading && page != hidden && tab.usual?.shown.isNullOrEmpty() && Twice.likely(tab.url)) Surface(Modifier.padding(12.dp), CircleShape, MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
@@ -56,10 +56,16 @@ fun TwicePart(tab: Tab) {
     }
 }
 
+/** What was found. Below the page and not over it, or the last rows could not be seen. */
+@Composable
+fun TwiceList(tab: Tab) { if (!tab.home) tab.twice?.let { Results(it) } }
+
 @Composable
 private fun Results(twice: Twice) = Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp, 28.dp), MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
     val c = MaterialTheme.colorScheme
     val f = twice.found
+    // The page needs the little room there is beside the keyboard.
+    val small = WindowInsets.keyboard.getBottom(LocalDensity.current) > 0
     Column(Modifier.padding(bottom = 8.dp)) {
         Row(Modifier.padding(start = 20.dp, top = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -79,10 +85,10 @@ private fun Results(twice: Twice) = Surface(Modifier.fillMaxWidth(), RoundedCorn
             Action(Icons.Refresh, tr("Look again", "Cari semula")) { twice.find(f?.by.orEmpty()) }
             Action(Icons.Close, tr("Close", "Tutup"), onClick = twice::close)
         }
-        if (f != null && f.columns.size > 1) LazyRow(contentPadding = PaddingValues(20.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (f != null && f.columns.size > 1 && !small) LazyRow(contentPadding = PaddingValues(20.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(f.columns) { FilterChip(it == f.by, { twice.find(it) }, { Text(it, maxLines = 1) }) }
         }
-        if (f != null) LazyColumn(Modifier.heightIn(max = 260.dp)) {
+        if (f != null && !small) LazyColumn(Modifier.heightIn(max = 208.dp)) {
             itemsIndexed(f.groups) { i, g ->
                 val here = i == twice.group
                 Row(
