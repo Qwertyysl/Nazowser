@@ -6,6 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +91,10 @@ object CalcState {
     var result by mutableIntStateOf(0)
     /** The next digit starts the number over instead of adding to it. */
     var fresh = true
+    /** Where it is in the window. */
+    internal var place = Rect.Zero
+    /** A finger came down there. Beside the calculator, that puts it away; what is on it stays. */
+    fun touched(x: Float, y: Float) { if (open && !place.contains(Offset(x, y))) open = false }
 
     fun pick(f: Formula?) {
         formula = f
@@ -116,13 +124,14 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
     val tall = constraints.maxHeight.toFloat()
     /** How far out it is: 0 hidden, 1 open. */
     val out = remember { Animatable(if (CalcState.open) 1f else 0f) }
-    var x by remember { mutableFloatStateOf(0f) }
+    /** Left of the right edge, so never above 0. */
+    var x by remember { mutableFloatStateOf(Settings.mark("calcX").toFloat()) }
+    val far = with(density) { -(constraints.maxWidth - wide - 16.dp.toPx()).coerceAtLeast(0f) }
     var y by remember { mutableFloatStateOf(Settings.mark("calcY").let { if (it == 0L) with(density) { 60.dp.toPx() } else it.toFloat() }) }
     var grip by remember { mutableFloatStateOf(Settings.mark("gripY").let { if (it == 0L) tall * .45f else it.toFloat() }) }
     LaunchedEffect(CalcState.open) {
         if (CalcState.open) keyboard?.hide()
         out.animateTo(if (CalcState.open) 1f else 0f)
-        if (!CalcState.open) x = 0f
     }
 
     if (handle && !CalcState.open) Box(
@@ -151,14 +160,15 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
     if (out.value > 0f || CalcState.open) Surface(
         Modifier.align(Alignment.TopEnd).offset {
             val room = 8.dp.toPx()
-            IntOffset((x - room + (1 - out.value) * (wide + room)).roundToInt(), y.coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f)).roundToInt())
-        }.width(WIDTH),
+            val at = x.coerceIn(far, 0f)
+            IntOffset((at - room + (1 - out.value) * (wide + room - at)).roundToInt(), y.coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f)).roundToInt())
+        }.width(WIDTH).onGloballyPositioned { CalcState.place = it.boundsInWindow() },
         shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 10.dp, tonalElevation = 2.dp,
     ) {
-        Panel(Modifier.pointerInput(wide, tall) {
-            detectDragGestures(onDragEnd = { Settings.mark("calcY", y.toLong()); if (x > wide / 3) CalcState.open = false else if (x > 0) x = 0f }) { change, by ->
+        Panel(Modifier.pointerInput(wide, tall, far) {
+            detectDragGestures(onDragEnd = { Settings.mark("calcX", x.toLong()); Settings.mark("calcY", y.toLong()) }) { change, by ->
                 change.consume()
-                x = (x + by.x).coerceIn(-(constraints.maxWidth - wide - 16.dp.toPx()).coerceAtLeast(0f), wide)
+                x = (x + by.x).coerceIn(far, 0f)
                 y = (y + by.y).coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f))
             }
         })

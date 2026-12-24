@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Patterns
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +29,7 @@ import app.nazowser.download.Downloads
 import app.nazowser.media.PlaybackService
 import app.nazowser.ui.AskDialog
 import app.nazowser.ui.Browser
+import app.nazowser.ui.CalcState
 import app.nazowser.ui.NazoTheme
 import app.nazowser.ui.Screen
 import app.nazowser.ui.toUrl
@@ -84,6 +86,12 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN && (event.isPrintingKey || event.keyCode == KeyEvent.KEYCODE_ENTER) && screen == Screen.PAGE && !tab.home && !typing)
             tab.view?.run { if (!hasFocus()) requestFocus() }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** Seen here, the touch still goes on to the page: a field takes the focus at the first tap. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) CalcState.touched(event.x, event.y)
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onStart() { super.onStart(); Tabs.shown() }

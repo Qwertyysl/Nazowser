@@ -514,7 +514,46 @@ class ScreensTest {
         shot("calc-baki")
         ui.onNodeWithContentDescription("Close calculator").performClick()
         ui.waitForIdle()
+        ui.onNodeWithContentDescription("Calculator").performClick()
+        ui.waitForIdle()
+        // By its top row to the left, and back to the right: neither puts it away.
+        fun left() = ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot.x
+        fun drag(by: Float) { ui.onNodeWithContentDescription("Close calculator").performTouchInput { swipe(center, center + Offset(by, 0f), 200) }; ui.waitForIdle() }
+        val right = left()
+        drag(-90f)
+        assertTrue(CalcState.open && left() < right - 30)
+        val moved = left()
+        drag(60f)
+        assertTrue(CalcState.open && left() > moved + 20)
+        drag(600f)
+        assertEquals(right, left(), 1f)
+        assertTrue(CalcState.open)
+        drag(-600f)
+        assertTrue(ui.onNodeWithContentDescription("7").fetchSemanticsNode().positionInRoot.x >= 0)
+        shot("calc-left")
+        // Where it was left is where it comes back.
+        val there = left()
+        ui.onNodeWithContentDescription("Close calculator").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("Calculator").performClick()
+        ui.waitForIdle()
+        assertEquals(there, left(), 1f)
+        drag(600f)
+        // On it: stays. Beside it: goes away, and keeps what was typed.
+        fun tap(x: Float, y: Float) = ui.runOnUiThread {
+            val t = android.os.SystemClock.uptimeMillis()
+            for (a in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
+                android.view.MotionEvent.obtain(t, t + 20, a, x, y, 0).let { ui.activity.dispatchTouchEvent(it); it.recycle() }
+        }
+        val on = ui.onNodeWithContentDescription("5").fetchSemanticsNode().boundsInWindow
+        tap(on.left - 2, on.center.y)
+        ui.waitForIdle()
+        assertTrue(CalcState.open)
+        tap(20f, on.center.y)
+        ui.waitForIdle()
+        assertTrue(!CalcState.open)
         ui.onNodeWithContentDescription("Calculator").assertExists()
+        assertTrue(CalcState.fields.values.any { it.isNotEmpty() })
     }
 
     @Test fun menuAndTabs() {
