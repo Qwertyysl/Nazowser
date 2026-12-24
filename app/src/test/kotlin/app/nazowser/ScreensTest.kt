@@ -572,6 +572,20 @@ class ScreensTest {
         for (k in listOf("1", "2", "0", "+", "6", "%")) ui.onNodeWithContentDescription(k).performClick()
         ui.onNodeWithText("127.2").assertExists()
         shot("calc")
+        // A long sum keeps its newest number in sight, also after a look back at its start.
+        fun newest(text: String): Boolean {
+            val r = ui.onNodeWithText(text).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange]
+            return r.maxValue() > 0 && r.value() == if (r.reverseScrolling) 0f else r.maxValue()
+        }
+        fun press(keys: String) { for (k in keys) ui.onNodeWithContentDescription("$k").performClick(); ui.waitForIdle() }
+        press("+125+260+375+480+590+615+720+835")
+        assertTrue(newest(CalcState.sum))
+        shot("calc-long")
+        ui.onNodeWithText(CalcState.sum).performTouchInput { swipe(center, center + Offset(150f, 0f), 200) }
+        ui.waitForIdle()
+        assertTrue(!newest(CalcState.sum))
+        press("9")
+        assertTrue(newest(CalcState.sum))
         Db.saveFormula(Formula(0, "Harga jual", "harga jual = sen5(kos / (1 - margin%))\nuntung = harga jual - kos"))
         ui.waitUntil(5000) { Db.formulas.value.size == 2 }
         ui.onNodeWithText("Harga jual").performClick()
@@ -626,6 +640,15 @@ class ScreensTest {
         drag(-600f)
         assertTrue(ui.onNodeWithContentDescription("7").fetchSemanticsNode().positionInRoot.x >= 0)
         shot("calc-left")
+        // The strip above the formulas is there for the finger; far down, the last keys stay on the screen.
+        fun strip(x: Float, y: Float) { ui.onNodeWithContentDescription("Move calculator").performTouchInput { swipe(center, center + Offset(x, y), 200) }; ui.waitForIdle() }
+        val before = ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot
+        strip(120f, 3000f)
+        val after = ui.onNodeWithContentDescription("5").fetchSemanticsNode().positionInRoot
+        assertTrue(after.x > before.x + 60 && after.y > before.y + 60)
+        assertTrue(ui.onNodeWithText("Copy").fetchSemanticsNode().let { it.positionInRoot.y + it.size.height } <= ui.onRoot().fetchSemanticsNode().size.height)
+        shot("calc-low")
+        strip(-600f, -3000f)
         // Where it was left is where it comes back.
         val there = left()
         ui.onNodeWithContentDescription("Close calculator").performClick()

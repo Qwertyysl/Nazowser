@@ -2,6 +2,11 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.2
+
+- The calculator has a taller top with a grip to move it by
+- A long sum on the calculator stays at the number typed last
+
 ## 0.2.1
 
 - Find duplicates shows its list below the page, so the last rows can be seen too

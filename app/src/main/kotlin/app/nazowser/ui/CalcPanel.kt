@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +73,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +139,8 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
     var x by remember { mutableFloatStateOf(Settings.mark("calcX").toFloat()) }
     val far = with(density) { -(constraints.maxWidth - wide - 16.dp.toPx()).coerceAtLeast(0f) }
     var y by remember { mutableFloatStateOf(Settings.mark("calcY").let { if (it == 0L) with(density) { 60.dp.toPx() } else it.toFloat() }) }
+    /** How tall it is drawn, so that it can go to the foot of the screen and no further. */
+    var high by remember { mutableIntStateOf(with(density) { 400.dp.roundToPx() }) }
     /** The handle between the left edge, 0, and the right one, 1. */
     var left by remember { mutableStateOf(Settings.mark("gripLeft") == 1L) }
     val side = remember { Animatable(if (left) 0f else 1f) }
@@ -188,15 +193,15 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
             val end = at - room
             // Out of the side where the handle is.
             val start = if (left) -constraints.maxWidth.toFloat() else wide
-            IntOffset((end + (1 - out.value) * (start - end)).roundToInt(), y.coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f)).roundToInt())
-        }.width(WIDTH).onGloballyPositioned { CalcState.place = it.boundsInWindow() },
+            IntOffset((end + (1 - out.value) * (start - end)).roundToInt(), y.coerceIn(0f, (tall - high).coerceAtLeast(0f)).roundToInt())
+        }.width(WIDTH).onSizeChanged { high = it.height }.onGloballyPositioned { CalcState.place = it.boundsInWindow() },
         shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 10.dp, tonalElevation = 2.dp,
     ) {
         Panel(Modifier.pointerInput(wide, tall, far) {
             detectDragGestures(onDragEnd = { Settings.mark("calcX", x.toLong()); Settings.mark("calcY", y.toLong()) }) { change, by ->
                 change.consume()
                 x = (x + by.x).coerceIn(far, 0f)
-                y = (y + by.y).coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f))
+                y = (y + by.y).coerceIn(0f, (tall - high).coerceAtLeast(0f))
             }
         })
     }
@@ -224,17 +229,19 @@ private fun Panel(bar: Modifier) {
     val rest = results.getOrNull(CalcState.result)?.first?.let { n -> left.find { it.first == n || Calc.leftoverOf(it.first, n) } }?.second?.getOrNull()
     val wrong = if (rest != null && answer != null && answer.stripTrailingZeros().scale() > 0) tr("not even, ${Calc.show(rest)} left over", "tak genap, baki ${Calc.show(rest)}") else null
     Column(Modifier.padding(8.dp)) {
-        Row(bar.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Pill(tr("Calculate", "Kira"), f == null) { CalcState.pick(null) }
-                formulas.forEach { Pill(it.name, f?.id == it.id) { if (f?.id == it.id) editing = it else CalcState.pick(it) } }
-                Pill("+ Formula", false) { editing = Formula(0, "", "") }
-            }
-            Box(Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).clickable { CalcState.open = false }.semantics { contentDescription = tr("Close calculator", "Tutup kalkulator") }, Alignment.Center) { Icon(Icons.Close, null, Modifier.size(18.dp)) }
+        // The formulas scroll sideways themselves, so a finger needs a place of its own to move all of it by.
+        Box(bar.fillMaxWidth().height(40.dp).semantics { contentDescription = tr("Move calculator", "Alih kalkulator") }) {
+            Box(Modifier.align(Alignment.Center).size(48.dp, 5.dp).background(c.onSurfaceVariant.copy(alpha = .5f), CircleShape))
+            Box(Modifier.align(Alignment.CenterEnd).size(36.dp).clip(CircleShape).clickable { CalcState.open = false }.semantics { contentDescription = tr("Close calculator", "Tutup kalkulator") }, Alignment.Center) { Icon(Icons.Close, null, Modifier.size(18.dp)) }
+        }
+        Row(Modifier.fillMaxWidth().height(32.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Pill(tr("Calculate", "Kira"), f == null) { CalcState.pick(null) }
+            formulas.forEach { Pill(it.name, f?.id == it.id) { if (f?.id == it.id) editing = it else CalcState.pick(it) } }
+            Pill("+ Formula", false) { editing = Formula(0, "", "") }
         }
         if (f == null) {
             Column(Modifier.fillMaxWidth().padding(8.dp, 6.dp), horizontalAlignment = Alignment.End) {
-                Text(CalcState.sum.ifEmpty { "0" }, Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)), maxLines = 1, style = MaterialTheme.typography.titleMedium, color = c.onSurfaceVariant)
+                Typed(CalcState.sum.ifEmpty { "0" }, Modifier, MaterialTheme.typography.titleMedium, c.onSurfaceVariant)
                 Text(answer?.let(Calc::show) ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
             }
         } else {
@@ -244,7 +251,7 @@ private fun Panel(bar: Modifier) {
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (i == CalcState.at) c.secondaryContainer else Color.Transparent).clickable { CalcState.go(i) }.padding(8.dp, 5.dp),
                     ) {
                         Text(n, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text(CalcState.fields[n].orEmpty().ifEmpty { "–" }, maxLines = 1, style = MaterialTheme.typography.titleSmall)
+                        Typed(CalcState.fields[n].orEmpty().ifEmpty { "–" }, Modifier.padding(start = 8.dp).widthIn(max = 130.dp), MaterialTheme.typography.titleSmall, c.onSurface)
                     }
                 }
                 results.forEachIndexed { i, (n, r) ->
@@ -288,6 +295,15 @@ private fun Panel(bar: Modifier) {
         }
     }
     editing?.let { FormulaDialog(it) { saved -> editing = null; if (saved != null && saved.id == CalcState.formula?.id) CalcState.pick(saved.takeIf { it.text.isNotEmpty() }) } }
+}
+
+/** One line that holds on to its end, where the next digit comes; what is before it can be pulled back into view. */
+@Composable
+private fun Typed(text: String, modifier: Modifier, style: TextStyle, color: Color) {
+    // Reversed, 0 is the end.
+    val back = rememberScrollState()
+    LaunchedEffect(text) { back.scrollTo(0) }
+    Text(text, modifier.horizontalScroll(back, reverseScrolling = true), color, maxLines = 1, softWrap = false, style = style)
 }
 
 @Composable
