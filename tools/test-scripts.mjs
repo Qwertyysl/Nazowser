@@ -130,6 +130,22 @@ const checks = {
     async 'scripts can be read by the WebView of Android 11'() {
         for (const name of [ 'content', 'keyboard', 'page' ]) assert.doesNotMatch(js(name), /(\?\?|\|\||&&)=/, name);
     },
+    // What a work site answers once the session is over: nothing but a script.
+    async 'an alert in a page of one script is shown, and leads on'() {
+        const context = await browser.newContext();
+        const p = await context.newPage();
+        const errors = [], said = [];
+        p.on('pageerror', e => errors.push(e.message));
+        p.on('dialog', d => { said.push(`${d.type()}: ${d.message()}`); d.accept(); });
+        await p.route('**/*', r => r.fulfill({ contentType: 'text/html; charset=UTF-8', body: /home/.test(r.request().url())
+            ? "\n<script>\nalert('You have been logged out.');\nparent.window.location = '/work/index.php';\n</script>\n" : '<title>Sign in</title><input name=u>' }));
+        await p.addInitScript('globalThis.port = { postMessage() {} }; globalThis.nazo = port; globalThis.nazoKeys = port;');
+        for (const s of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: withConfig(js(s)) });
+        await p.goto('https://work.example/work/home.php').catch(() => {});
+        await p.waitForURL('**/work/index.php', { timeout: 5000 });
+        assert.deepEqual(said, [ 'alert: You have been logged out.' ]);
+        assert.deepEqual(errors, []);
+    },
     async 'playback is reported for the notification'() {
         const { p } = await open(true, watch);
         await p.evaluate(() => document.querySelector('video').play());
