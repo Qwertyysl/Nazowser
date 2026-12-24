@@ -1,0 +1,18 @@
+# Changelog
+
+The first heading is the version of the app. Every APK gets a new one.
+
+## 0.2.0
+
+- Updates: new versions are found, downloaded and installed from Settings, with what changed in each
+- Find duplicates: on pages that list items, one tap marks every item that is there more than once and jumps from one to the next (elsewhere: Menu, Find text)
+- Pull a page down to load it again
+- A field you tap moves to the middle of the screen
+- Sites that answered apps with plain words now show their pop-up and go on, as in Chrome
+- The calculator opens with a tap on its handle, which can be dragged to the left or the right side; a tap beside it closes it
+- The ad blocking and data saving pop-ups open smoothly
+- Music and video keep playing when you change tabs, open another section or leave the app, and the tab shows a sound icon
+
+## 0.1.0
+
+- First version

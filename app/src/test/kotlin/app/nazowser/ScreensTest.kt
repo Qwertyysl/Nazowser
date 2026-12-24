@@ -57,6 +57,7 @@ import androidx.compose.ui.test.swipeRight
 import app.nazowser.download.Downloads
 import app.nazowser.download.Offer
 import app.nazowser.download.State
+import app.nazowser.core.Updates
 import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -84,6 +85,8 @@ import kotlin.random.Random
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w400dp-h860dp-xhdpi")
 class ScreensTest {
+    // No test asks the real one.
+    init { Updates.source = "http://127.0.0.1:9/" }
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun shot(name: String) {
@@ -101,6 +104,70 @@ class ScreensTest {
         shot("home")
     }
 
+    @Test fun updates() {
+        val notes = "## What is new\n- **Pull** a page down to load it again\n- A field you tap moves to the middle of the screen"
+        val next = Updates.Release("9.0.0", notes, "2026-12-24", "", 13_000_000, "")
+        val own = Updates.Release(BuildConfig.VERSION_NAME, "- First", "2026-12-20", "", 13_000_000, "")
+        Updates.now.value = Updates.Now(releases = listOf(own), checked = System.currentTimeMillis())
+        menu("Settings")
+        ui.onNodeWithText("Updates").performScrollTo().performClick()
+        ui.onNodeWithText("This is the newest version").assertExists()
+        shot("updates-none")
+        Updates.now.value = Updates.Now(releases = listOf(next, own), checked = 1)
+        ui.onNodeWithText("Nazowser 9.0.0 is out").assertExists()
+        ui.onNodeWithText("Download").assertExists()
+        Updates.now.value = Updates.now.value.copy(state = Updates.State.LOADING, done = 5_200_000, speed = 2_400_000)
+        ui.onNodeWithText("40%").assertExists()
+        shot("updates-loading")
+        Updates.now.value = Updates.now.value.copy(state = Updates.State.READY)
+        ui.onNodeWithText("Install").assertExists()
+        shot("updates-ready")
+        Updates.now.value = Updates.Now()
+    }
+
+    @Test fun pulledDown() {
+        app.nazowser.web.bare = true
+        val tab = Tabs.current
+        ui.runOnUiThread { tab.home = false; tab.url = "https://example.com/"; tab.painted = true; tab.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), tab) }
+        ui.waitForIdle()
+        val pull = tab.view!!.pull
+        ui.runOnUiThread { pull.down(300f, 100f); pull.move(300f, 130f); pull.past(20f); pull.move(300f, 330f) }
+        shot("pull-1")
+        ui.runOnUiThread { pull.move(300f, 460f) }
+        shot("pull-2")
+        ui.runOnUiThread { assertTrue(pull.up()) }
+        assertTrue(tab.loading && pull.busy)
+        ui.mainClock.autoAdvance = false
+        ui.mainClock.advanceTimeBy(600)
+        shot("pull-3")
+        ui.runOnUiThread { tab.loading = false }
+        ui.mainClock.autoAdvance = true
+        ui.waitUntil(5000) { !pull.busy }
+    }
+
+    @Test fun twice() {
+        for (u in listOf("s.php?a=view_item&id=3", "s.php?a=View%20Items", "stock/viewItem.php", "view-all-items", "x/item_view")) assertTrue(u, app.nazowser.web.Twice.likely("https://x.example/$u"))
+        for (u in listOf("review", "s.php?a=open", "view?q=1", "items", "preview_itemised")) assertTrue(u, !app.nazowser.web.Twice.likely("https://viewitem.example/$u"))
+        app.nazowser.web.bare = true
+        val tab = Tabs.current
+        ui.runOnUiThread { tab.home = false; tab.url = "https://example.com/stock.php?a=view_item"; tab.painted = true; tab.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), tab) }
+        ui.waitForIdle()
+        shot("twice-1")
+        ui.onNodeWithText("Find duplicates").performClick()
+        ui.waitForIdle()
+        ui.runOnUiThread { tab.twice!!.show(app.nazowser.web.Twice.parse("""{"rows":48,"by":"Description","columns":["Description","Item Code"],"groups":[{"name":"KOPI O 20S","at":[1,4],"color":"#ffe08a"},{"name":"BISKUT LEMAK 250G","at":[3,6,48],"color":"#a8e6b0"}]}""")) }
+        ui.onNodeWithText("2 items are here more than once").assertExists()
+        ui.onNodeWithText("Rows 3, 6, 48").assertExists()
+        shot("twice-2")
+        ui.runOnUiThread { tab.twice!!.show(app.nazowser.web.Twice.parse("null")) }
+        ui.onNodeWithText("No list found on this page").assertExists()
+        ui.onNodeWithContentDescription("Close").performClick()
+        ui.waitForIdle()
+        assertTrue(tab.twice == null)
+        ui.onNodeWithContentDescription("Hide").performClick()
+        ui.onNodeWithText("Find duplicates").assertDoesNotExist()
+    }
+
     @Test fun settings() {
         menu("Settings")
         shot("settings")
@@ -114,6 +181,8 @@ class ScreensTest {
             ui.onNodeWithText(part.title).performScrollTo().performClick()
             shot("settings-${i + 2}")
         }
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText(SettingsPart.GENERAL.title).performScrollTo().performClick()
         ui.onNodeWithText("Clear browsing data").assertExists()
         assertEquals(Start.CONTINUE, Settings.now.start)
         ui.onNodeWithText("Home").performClick()
@@ -476,8 +545,24 @@ class ScreensTest {
 
     @Test fun calculator() {
         ui.runOnIdle { CalcState.sum = "" }
-        // A swipe from the edge, as a finger does it.
-        ui.onNodeWithContentDescription("Calculator").performTouchInput { swipe(center, center - Offset(500f, 0f), 200) }
+        // A drag only moves the handle, to whichever side is nearer; a tap opens.
+        fun grip() = ui.onNodeWithContentDescription("Calculator").fetchSemanticsNode().boundsInRoot
+        val width = ui.onRoot().fetchSemanticsNode().size.width
+        fun move(x: Float, y: Float) { ui.onNodeWithContentDescription("Calculator").performTouchInput { swipe(center, center + Offset(x, y), 300) }; ui.waitForIdle() }
+        val first = grip()
+        assertEquals(width.toFloat(), first.right, 1f)
+        move(-200f, 0f); assertTrue(!CalcState.open); assertEquals(width.toFloat(), grip().right, 1f)
+        move(-600f, 200f); assertTrue(!CalcState.open); assertEquals(0f, grip().left, 1f); assertTrue(grip().top > first.top + 100)
+        shot("grip-left")
+        ui.onNodeWithContentDescription("Calculator").performClick()
+        ui.waitForIdle()
+        assertTrue(CalcState.open && ui.onNodeWithContentDescription("7").fetchSemanticsNode().positionInRoot.x < width / 3)
+        shot("calc-from-left")
+        ui.onNodeWithContentDescription("Close calculator").performClick()
+        ui.waitForIdle()
+        move(600f, -200f); assertEquals(width.toFloat(), grip().right, 1f)
+        shot("grip-right")
+        ui.onNodeWithContentDescription("Calculator").performClick()
         ui.waitForIdle()
         assertTrue(CalcState.open)
         for (k in listOf("1", "2", "0", "+", "6", "%")) ui.onNodeWithContentDescription(k).performClick()

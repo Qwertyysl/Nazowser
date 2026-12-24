@@ -63,6 +63,10 @@ data class Prefs(
     val smartKeyboard: Boolean = true,
     /** Learn what is typed again and again in a field, and offer it there. */
     val usual: Boolean = true,
+    /** Pull a page down to load it again. */
+    val pull: Boolean = true,
+    /** Look for a new version once a day. */
+    val updates: Boolean = true,
     /** Hosts that may open windows by themselves. */
     val popups: Set<String> = emptySet(),
     val language: Language = Language.ENGLISH,
@@ -108,6 +112,8 @@ object Settings {
             startPage = store.getString("startPage", null).orEmpty(),
             smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
             usual = store.getBoolean("usual", d.usual),
+            pull = store.getBoolean("pull", d.pull),
+            updates = store.getBoolean("updates", d.updates),
             popups = strings("popups", d.popups),
             compress = store.getBoolean("compress", d.compress),
             heavy = strings("heavy", d.heavy),
@@ -152,6 +158,8 @@ object Settings {
             putString("startPage", p.startPage)
             putBoolean("smartKeyboard", p.smartKeyboard)
             putBoolean("usual", p.usual)
+            putBoolean("pull", p.pull)
+            putBoolean("updates", p.updates)
             putStringSet("popups", p.popups)
             putBoolean("compress", p.compress)
             putStringSet("heavy", p.heavy)

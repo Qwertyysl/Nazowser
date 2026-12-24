@@ -59,19 +59,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -111,11 +116,14 @@ import app.nazowser.download.Downloads
 import app.nazowser.web.Backstage
 import app.nazowser.web.Printer
 import app.nazowser.web.Prompts
+import app.nazowser.web.Pull
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
+import app.nazowser.web.Twice
 import app.nazowser.web.hostOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 enum class Screen { PAGE, TABS, DOWNLOADS, SETTINGS, DNS, BOOKMARKS, HISTORY, STATS }
@@ -153,6 +161,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         when {
             editing -> editing = false
             finding && top == tab -> { finding = false; tab.view?.clearMatches() }
+            top.twice != null && !top.home && top.fullscreen == null -> top.twice?.close()
             CalcState.open && top.fullscreen == null -> CalcState.open = false
             !top.back() -> leave.moveTaskToBack(true)
         }
@@ -169,7 +178,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageArea(tab, p)
                 if (tab.home) Home(p, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onOpen = tab::load)
-                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); UsualRow(tab) }
+                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwicePart(tab); UsualRow(tab) }
             }
             Column(Modifier.ridesKeyboard()) {
                 if (p.barAtBottom) bar()
@@ -179,7 +188,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         if (top != tab) WindowLayer(top, p) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 PageArea(top, p)
-                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); UsualRow(top) }
+                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwicePart(top); UsualRow(top) }
             }
         }
         if (editing) Edit(tab, p) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
@@ -206,6 +215,30 @@ private fun PageArea(tab: Tab, p: Prefs) {
     PageView(tab)
     val error = tab.error
     if (error != null) Trouble(tab, error, p) else if (!tab.painted) Waiting(tab)
+    tab.view?.let { Pulled(tab, it.pull) }
+}
+
+/** The mark that comes down with the finger, and turns until the page is there. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Pulled(tab: Tab, pull: Pull) {
+    val state = rememberPullToRefreshState()
+    LaunchedEffect(pull) {
+        snapshotFlow { if (pull.held) pull.drawn else if (pull.busy) -1f else -2f }.collectLatest {
+            when (it) { -1f -> state.animateToThreshold(); -2f -> state.animateToHidden(); else -> state.snapTo(it) }
+        }
+    }
+    LaunchedEffect(pull, tab) {
+        snapshotFlow { pull.busy && !tab.loading }.collectLatest { over ->
+            // Long enough to be seen when the page was there at once.
+            if (over) { delay(400); pull.busy = false }
+        }
+    }
+    // Not even there while nobody pulls: this lies over every page.
+    val shown by remember(pull) { derivedStateOf { pull.held || pull.busy || state.distanceFraction > 0f } }
+    if (shown) Box(Modifier.fillMaxSize().clipToBounds(), Alignment.TopCenter) {
+        PullToRefreshDefaults.LoadingIndicator(state, pull.busy, Modifier.semantics { if (pull.busy) contentDescription = tr("Loading the page again", "Memuat semula laman") })
+    }
 }
 
 /** Hosts whichever tab's page is current; the views outlive this. */
@@ -352,8 +385,11 @@ private fun FindBar(tab: Tab, onClose: () -> Unit) {
             text, { text = it; tab.view?.findAllAsync(it) }, Modifier.weight(1f).focusRequester(focus), singleLine = true, shape = CircleShape, placeholder = { Text(tr("Find in page", "Cari dalam laman")) },
             suffix = { Text(result) }, colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         )
-        Action(Icons.Up, tr("Previous", "Sebelum")) { tab.view?.findNext(false) }
-        Action(Icons.Down, tr("Next", "Seterusnya")) { tab.view?.findNext(true) }
+        if (text.isEmpty()) Action(Icons.Twice, tr("Find duplicates", "Cari berganda")) { onClose(); Twice.open(tab) }
+        else {
+            Action(Icons.Up, tr("Previous", "Sebelum")) { tab.view?.findNext(false) }
+            Action(Icons.Down, tr("Next", "Seterusnya")) { tab.view?.findNext(true) }
+        }
         Action(Icons.Close, tr("Close", "Tutup"), onClick = onClose)
     }
 }

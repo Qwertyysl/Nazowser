@@ -9,8 +9,11 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Message
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
@@ -59,6 +62,7 @@ val scriptsSupported by lazy { has(WebViewFeature.DOCUMENT_START_SCRIPT) && has(
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
 class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: Tab) : WebView(wrapper) {
     val bridge = Bridge(this, tab)
+    val pull = resources.displayMetrics.density.let { dp -> Pull(48 * dp, 130 * dp, ::pullable, tab::reload) }
     private val fixed = ArrayList<ScriptHandler>()
     /** Scriptlets by origin, oldest first. */
     private val scriptlets = LinkedHashMap<String, ScriptHandler?>(16, 0.75f, true)
@@ -127,6 +131,33 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         }
         requestFocusNodeHref(reply.obtainMessage())
         return true
+    }
+
+    /** Not over a half-typed form, nor in a window or a full screen, where a page is easily lost. */
+    private fun pullable() = Settings.now.pull && scrollY <= 0 && tab.fullscreen == null && Tabs.front.last() == tab && Tabs.current == tab &&
+        rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true
+
+    /** Where the engine reports what neither the page nor a box in it could scroll. */
+    override fun overScrollBy(dx: Int, dy: Int, x: Int, y: Int, rangeX: Int, rangeY: Int, maxX: Int, maxY: Int, touch: Boolean): Boolean {
+        // Some versions count these in larger steps than the finger's.
+        if (dy < 0 && y <= 0) pull.past(-dy / resources.displayMetrics.density)
+        return super.overScrollBy(dx, dy, x, y, rangeX, rangeY, maxX, maxY, touch)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> pull.down(e.x, e.y)
+            MotionEvent.ACTION_POINTER_DOWN -> pull.no()
+            MotionEvent.ACTION_MOVE -> {
+                val whose = pull.move(e.x, e.y)
+                if (pull.crossed) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (whose == Pull.Touch.TAKEN) MotionEvent.obtain(e).run { action = MotionEvent.ACTION_CANCEL; super.onTouchEvent(this); recycle() }
+                if (whose != Pull.Touch.PAGE) return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (pull.up(e.actionMasked == MotionEvent.ACTION_CANCEL)) return true
+        }
+        return super.onTouchEvent(e)
     }
 
     fun base(context: Context) { wrapper.baseContext = context }
@@ -411,6 +442,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         if (failed(view, url)) return
         tab.url = url
         tab.page = url
+        tab.twice = null
         tab.loading = true
         tab.error = null
         tab.offline = false
@@ -422,6 +454,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         if (failed(view, url)) return
+        if (url.substringBefore('#') != tab.url.substringBefore('#')) tab.twice?.close()
         tab.url = url
         tab.page = url
         tab.canBack = view.canGoBack()

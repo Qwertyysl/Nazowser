@@ -325,6 +325,50 @@ Object.assign(checks, {
         assert.equal(await p.evaluate(() => dapat), '0012345678905');
     },
     // The page is made shorter by the keyboard, as the app does.
+    async 'what is in a list twice is found and marked'() {
+        const twice = (p, ...args) => p.evaluate(`(${js('twice').replace(/^\/\/.*$/gm, '').trim()})(${args.map(x => JSON.stringify(x)).join(',')})`);
+        const goods = [ 'KOPI O 20S', 'Teh Tarik 3in1', 'BISKUT LEMAK 250G', 'Kopi  O 20s', 'SUSU PEKAT 500G', 'BISKUT LEMAK 250G', 'GULA 1KG', 'BISKUT LEMAK 250G' ];
+        const menu = '<ul>' + [ 'Home', 'Stock Take', 'Home', 'Logout' ].map(x => `<li>${x}</li>`).join('') + '</ul>';
+        const table = `<table border=1><tr><td>No.</td><td>Item Code</td><td>Description</td><td>Qty</td><td></td></tr>${goods.map((g, i) => `<tr style="color:blue"><td>${i + 1}.</td><td>2800${i}</td><td>${g}</td>
+            <td><input value=1><select><option>EACH<option>CTN</select></td><td><a>Delete</a></td></tr>`).join('')}<tr><td colspan=3>Total</td><td>8</td></tr></table>`;
+        const { p } = await desk(false, `<!doctype html><title>x</title>${menu}${table}`);
+        let r = await twice(p, 'find');
+        assert.equal(r.by, 'Description'); assert.ok(r.columns.includes('Item Code'));
+        assert.deepEqual(r.groups.map(g => [ g.name, ...g.at ]), [ [ 'KOPI O 20S', 1, 4 ], [ 'BISKUT LEMAK 250G', 3, 6, 8 ] ]);
+        const marked = () => p.evaluate(() => [ ...document.querySelectorAll('tr') ].map((r, i) => r.style.background ? i : 0).filter(Boolean));
+        assert.deepEqual(await marked(), [ 1, 3, 4, 6, 8 ]);
+        assert.equal(await twice(p, 'go', 1, 4), 1);
+        assert.deepEqual((await twice(p, 'find', 'Item Code')).groups, []);
+        assert.deepEqual(await marked(), []);
+        await twice(p, 'find'); await twice(p, 'clear');
+        assert.equal(await p.evaluate(() => document.querySelectorAll('tr')[1].getAttribute('style')), 'color:blue');
+
+        // Names and codes in one cell, without headings, in a frame, inside a table for the layout.
+        const cells = `<table><tr><td>${menu}</td><td><table>${goods.map((g, i) => `<tr><td><input type=checkbox></td><td>955600${i}<br>${g}<br>Scanned 10:0${i} by Ali bin Abu Bakar</td><td>1</td></tr>`).join('')}</table></td></tr></table>`;
+        const { p: framed } = await desk(false, `<!doctype html><iframe srcdoc='${cells}' width=380 height=600></iframe>`);
+        await framed.waitForTimeout(100);
+        r = await twice(framed, 'find');
+        const names = [ 'KOPI O 20S', 'BISKUT LEMAK 250G' ];
+        assert.deepEqual(r.groups.map(g => g.name), names, JSON.stringify(r)); assert.equal(r.rows, 8); assert.equal(r.by, goods[0]);
+
+        // Cards.
+        const { p: cards } = await desk(false, `<!doctype html>${menu}<div>${goods.map((g, i) => `<div class="c${i % 2}"><b>${g}</b><div>Code: 955${i}</div><div>Qty: 1</div></div>`).join('')}</div>`);
+        r = await twice(cards, 'find');
+        assert.deepEqual(r.groups.map(g => g.name), names);
+        // Names below a longer line that is different in every row, and a unit that is the same in many.
+        const { p: odd } = await desk(false, `<!doctype html><table>${goods.map((g, i) => `<tr><td>Batch reference number ${i} of the count in aisle<td>${g}<td>${i % 2 ? 'EACH' : 'CARTON'}`).join('')}</table>`);
+        r = await twice(odd, 'find');
+        assert.deepEqual(r.groups.map(g => g.name), names, JSON.stringify(r));
+        // Nothing twice, and nothing at all.
+        r = await twice((await desk(false, `<!doctype html><table>${goods.slice(0, 3).map((g, i) => `<tr><td>${i}<td>${g}`).join('')}</table>`)).p, 'find');
+        assert.deepEqual([ r.rows, r.groups ], [ 3, [] ]);
+        assert.equal((await twice((await desk(false, '<!doctype html><p>Hi')).p, 'find')).rows, 0);
+        // A long one is quick.
+        const { p: long } = await desk(false, `<!doctype html><table>${Array.from({ length: 3000 }, (_, i) => `<tr><td>${i}<td>28${i}<td>ITEM NUMBER ${i % 2990}<td>1`).join('')}</table>`);
+        const t = Date.now(); r = await twice(long, 'find');
+        assert.equal(r.groups.length, 10); assert.ok(Date.now() - t < 1500, `${Date.now() - t} ms`);
+    },
+
     async 'a field that is tapped comes to the middle of what the keyboard leaves'() {
         const rows = n => Array.from({ length: n }, (_, i) => `<p style="margin:0;height:70px"><input name=f${i} style="height:30px"></p>`).join('');
         const phone = async body => { const { p } = await desk(true, `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0">${body}`, false, { viewport: { width: 400, height: 780 }, hasTouch: true, isMobile: true }); return p; };

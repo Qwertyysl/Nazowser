@@ -3,6 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+/** The first heading of CHANGELOG.md. Each APK gets its own version, so that phones see it as newer. */
+val version = Regex("^## (\\d+)\\.(\\d+)\\.(\\d+)$", RegexOption.MULTILINE).find(providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get())!!.destructured.toList().map(String::toInt)
+
 val cargoHost = tasks.register<Exec>("cargoHost") {
     workingDir = rootProject.file("rust")
     commandLine("cargo", "build", "-q", "--profile", "host", "--lib")
@@ -19,8 +22,18 @@ android {
         applicationId = "app.nazowser"
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = version[0] * 10_000 + version[1] * 100 + version[2]
+        versionName = version.joinToString(".")
+    }
+
+    // Phones take an update only when it has the same key as what they have.
+    val key = providers.environmentVariable("NAZO_KEYSTORE").orNull
+    if (key == null && providers.environmentVariable("CI").isPresent) logger.warn("NAZO_KEYSTORE is not set: phones will refuse this APK as an update.")
+    if (key != null) signingConfigs.create("release") {
+        storeFile = file(key)
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
     }
 
     buildTypes {
@@ -28,8 +41,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Replace with your own key before publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (key != null) "release" else "debug")
         }
     }
 

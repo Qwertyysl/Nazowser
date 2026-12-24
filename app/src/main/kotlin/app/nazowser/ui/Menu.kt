@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Db
 import app.nazowser.core.Dial
+import app.nazowser.core.Updates
 import app.nazowser.core.tr
 import app.nazowser.download.Downloads
 import app.nazowser.web.Printer
@@ -48,6 +49,7 @@ fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: () -> Unit
     val bookmarks by Db.bookmarks.collectAsState()
     val downloads by Downloads.list.collectAsState()
     val busy = downloads.count { it.busy }
+    val update by Updates.now.collectAsState()
     val marked = bookmarks.any { it.url == tab.url }
     val web = !tab.home && tab.url.startsWith("http")
     Sheet(onClose) {
@@ -77,7 +79,7 @@ fun Menu(tab: Tab, onFind: () -> Unit, go: (Screen) -> Unit, onClose: () -> Unit
                     Prompts.message.value = tr("Added to the home page", "Ditambah ke laman utama")
                 },
                 Tile(Icons.Tab, tr("All tabs", "Semua tab")) { go(Screen.TABS) },
-                Tile(Icons.Settings, tr("Settings", "Tetapan")) { SettingsPart.open = null; go(Screen.SETTINGS) },
+                Tile(Icons.Settings, tr("Settings", "Tetapan"), badge = if (update.newer != null) "1" else null) { SettingsPart.open = null; go(Screen.SETTINGS) },
             )
             tiles.chunked(4).forEach { row ->
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

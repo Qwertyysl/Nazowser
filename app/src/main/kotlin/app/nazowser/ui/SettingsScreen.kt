@@ -80,6 +80,7 @@ import app.nazowser.core.Settings
 import app.nazowser.core.Start
 import app.nazowser.core.TabStrip
 import app.nazowser.core.Theme
+import app.nazowser.core.Updates
 import app.nazowser.core.language
 import app.nazowser.core.tr
 import app.nazowser.web.Blocker
@@ -90,7 +91,7 @@ import java.io.File
 /** Settings come in short parts, each about a screen tall. */
 enum class SettingsPart(val icon: ImageVector) {
     LOOK(Icons.Palette), BAR(Icons.Tab), BLOCK(Icons.Shield), SAVER(Icons.Leaf), VIDEO(Icons.Play),
-    DOWNLOAD(Icons.Download), DNS(Icons.Dns), WORK(Icons.Keyboard), GENERAL(Icons.Settings);
+    DOWNLOAD(Icons.Download), DNS(Icons.Dns), WORK(Icons.Keyboard), GENERAL(Icons.Settings), UPDATE(Icons.Update);
 
     val title get() = when (this) {
         LOOK -> tr("Look", "Rupa")
@@ -102,6 +103,7 @@ enum class SettingsPart(val icon: ImageVector) {
         DNS -> "DNS"
         WORK -> tr("Keyboard and tools", "Papan kekunci dan alat")
         GENERAL -> tr("General and language", "Umum dan bahasa")
+        UPDATE -> tr("Updates", "Kemas kini")
     }
 
     companion object {
@@ -124,6 +126,7 @@ private fun summary(part: SettingsPart, p: Prefs, blocked: Long) = when (part) {
     SettingsPart.DNS -> Net.find(p)?.name ?: tr("System DNS", "DNS sistem")
     SettingsPart.WORK -> tr("Number pad, calculator, windows", "Papan nombor, kalkulator, tetingkap")
     SettingsPart.GENERAL -> "${language.label}, ${p.search.label}"
+    SettingsPart.UPDATE -> Updates.now.value.newer?.let { tr("Nazowser ${it.version} is out", "Nazowser ${it.version} dah keluar") } ?: tr("Version ${BuildConfig.VERSION_NAME}", "Versi ${BuildConfig.VERSION_NAME}")
 }
 
 @Composable
@@ -145,6 +148,7 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, go: (Screen) -> Unit) {
                     SettingsPart.DOWNLOAD -> Download(p)
                     SettingsPart.WORK -> Work(p)
                     SettingsPart.GENERAL -> General(p)
+                    SettingsPart.UPDATE -> UpdatePart(p)
                 }
             }
         }
@@ -212,6 +216,7 @@ private fun BarPart(p: Prefs) {
         Hint(tr("Tap one to use it", "Tekan satu untuk pakai"))
         LoadingChoices(p.loading) { Settings.update { copy(loading = it) } }
     }
+    Card { Toggle(tr("Pull down to reload", "Tarik ke bawah untuk muat semula"), tr("From the top of a page, except while the keyboard is up", "Dari atas laman, kecuali bila papan kekunci terbuka"), p.pull) { Settings.update { copy(pull = it) } } }
 }
 
 @Composable
@@ -302,7 +307,7 @@ private fun Work(p: Prefs) {
     Card {
         Toggle(tr("Automatic number pad", "Papan nombor automatik"), tr("Quantity and price fields bring up the number pad. The 123/ABC button beside it switches", "Ruang kuantiti dan harga terus keluar papan nombor. Butang 123/ABC di tepi untuk tukar"), p.smartKeyboard) { Settings.update { copy(smartKeyboard = it) } }
         Toggle(tr("Remember what I usually type", "Ingat apa yang selalu ditaip"), tr("Text entered twice in the same field comes up as a suggestion. Hold it to remove it. Passwords, PINs and card numbers are never kept", "Teks yang dah diisi dua kali di ruang sama keluar sebagai cadangan. Tekan lama untuk buang. Kata laluan, PIN dan nombor kad tak disimpan"), p.usual) { Settings.update { copy(usual = it) } }
-        Toggle(tr("Calculator at the screen edge", "Kalkulator di tepi skrin"), tr("Slide left to open", "Slaid ke kiri untuk buka"), p.calculator) { Settings.update { copy(calculator = it) } }
+        Toggle(tr("Calculator at the screen edge", "Kalkulator di tepi skrin"), tr("Tap to open, drag to move it to the other side", "Tekan untuk buka, seret untuk alih ke tepi sebelah"), p.calculator) { Settings.update { copy(calculator = it) } }
     }
     if (p.popups.isNotEmpty()) Card {
         Text(tr("May open windows by themselves", "Boleh buka tetingkap sendiri"), Modifier.padding(16.dp, 8.dp))
@@ -434,7 +439,7 @@ private fun ClearDialog(onClose: () -> Unit) {
 }
 
 @Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) =
+internal fun Card(content: @Composable ColumnScope.() -> Unit) =
     Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainer) { Column(Modifier.padding(vertical = 8.dp), content = content) }
 
 /** A site with something of its own allowed, and a cross to take that back. */
@@ -481,4 +486,4 @@ private fun Link(title: String, about: String, onClick: () -> Unit) = Row(Modifi
 }
 
 @Composable
-private fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun Hint(text: String) = Text(text, Modifier.padding(16.dp, 0.dp, 16.dp, 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -12,7 +12,8 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 - **Tab di belakang kekal hidup**: 2 hingga 12 tab disimpan dalam memori ikut RAM telefon.
 - **Bahasa**: English secara lalai, Melayu dalam Settings › General and language.
 - **Sistem kerja web**: papan nombor untuk medan kuantiti dan harga dengan butang tukar 123 / ABC, kotak yang ditekan bergerak ke tengah skrin, kod daripada scanner masuk tanpa diubah, teks yang selalu ditaip di satu ruang dicadangkan di situ, borang yang memulangkan fail, cetak atau simpan PDF, popup sebagai tetingkap terapung di atas laman asal, dialog laman ikut rupa app, mesej yang jelas bila pelayan hantar halaman kosong, dan laman yang melayan app lain daripada browser (teks kosong menggantikan dialog) dibuka seperti dalam browser.
-- **Kalkulator** terapung yang ditarik dari tepi, dengan formula sendiri seperti `untung = jual - kos`; jawapan boleh diisi terus ke laman.
+- **Barang berganda**: di laman yang menyenaraikan barang, satu tekan menanda semua yang ada lebih dari sekali.
+- **Kalkulator** terapung di tepi skrin, dengan formula sendiri seperti `untung = jual - kos`; jawapan boleh diisi terus ke laman.
 - **Statistik**: apa dan berapa banyak yang disekat, data gambar dan masa video yang dijimatkan, dengan graf 7, 30 dan 90 hari. Disimpan dalam telefon sahaja.
 - **Material 3**: bar alamat di atas atau bawah, senarai tab padat (jalur tab pilihan), tema, warna, dail besar di laman utama.
 
@@ -38,7 +39,13 @@ Perlu: JDK 21, Android SDK 37 dan NDK 30.0.16248370, Rust stabil dengan `cargo-n
 ./gradlew :app:assembleDebug -Pnazo.abis=arm64-v8a        # satu ABI, lebih cepat
 ```
 
-APK release ditandatangani dengan kunci debug sampai kau letak kunci sendiri dalam `app/build.gradle.kts`.
+Nombor versi ialah tajuk pertama dalam `CHANGELOG.md`; naikkan sebelum bina APK baharu. APK ditandatangani dengan kunci dalam `NAZO_KEYSTORE` (laluan fail), atau kunci debug mesin itu kalau tiada. Telefon hanya terima kemas kini yang ditandatangani dengan kunci yang sama.
+
+## Terbit
+
+Sekali sahaja: simpan kunci (base64) sebagai secret `NAZO_KEYSTORE_BASE64` di Settings, Secrets and variables, Actions.
+
+Setiap versi: naikkan `CHANGELOG.md`, kemudian buat release dengan tag `v<versi>` di GitHub. `.github/workflows/release.yml` membina APK, menyemak kuncinya, dan memasukkannya ke dalam release itu. App mencari versi baharu di situ (Settings, Updates).
 
 ## Uji
 

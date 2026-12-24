@@ -1,5 +1,12 @@
 package app.nazowser.ui
 
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -113,8 +120,9 @@ object CalcState {
 }
 
 private val WIDTH = 252.dp
+private val GRIP = DpSize(40.dp, 64.dp)
 
-/** A small calculator that slides in from the right edge and floats over the page. */
+/** A small calculator that floats over the page, and the handle that opens it: at either side, where it is dragged to. */
 @Composable
 fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard))) {
     val density = LocalDensity.current
@@ -128,32 +136,48 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
     var x by remember { mutableFloatStateOf(Settings.mark("calcX").toFloat()) }
     val far = with(density) { -(constraints.maxWidth - wide - 16.dp.toPx()).coerceAtLeast(0f) }
     var y by remember { mutableFloatStateOf(Settings.mark("calcY").let { if (it == 0L) with(density) { 60.dp.toPx() } else it.toFloat() }) }
+    /** The handle between the left edge, 0, and the right one, 1. */
+    var left by remember { mutableStateOf(Settings.mark("gripLeft") == 1L) }
+    val side = remember { Animatable(if (left) 0f else 1f) }
     var grip by remember { mutableFloatStateOf(Settings.mark("gripY").let { if (it == 0L) tall * .45f else it.toFloat() }) }
     LaunchedEffect(CalcState.open) {
         if (CalcState.open) keyboard?.hide()
         out.animateTo(if (CalcState.open) 1f else 0f)
     }
 
-    if (handle && !CalcState.open) Box(
-        Modifier.align(Alignment.TopEnd).offset { IntOffset(0, grip.coerceIn(0f, (tall - 72.dp.toPx()).coerceAtLeast(0f)).roundToInt()) }
-            // Otherwise Android takes a swipe from the edge as "back".
-            .systemGestureExclusion().width(22.dp).height(72.dp)
-            .pointerInput(wide) {
-                var along = 0f
-                detectDragGestures(
-                    onDragEnd = { along = 0f; Settings.mark("gripY", grip.toLong()); if (out.value > .25f) CalcState.open = true else scope.launch { out.animateTo(0f) } },
-                    onDragCancel = { along = 0f; scope.launch { out.animateTo(0f) } },
-                ) { change, by ->
-                    change.consume()
-                    along -= by.x
-                    if (along > 24f || out.value > 0f) scope.launch { out.snapTo((along / wide).coerceIn(0f, 1f)) } else grip = (grip + by.y).coerceIn(0f, tall)
+    if (handle && !CalcState.open) {
+        val c = MaterialTheme.colorScheme
+        val room = constraints.maxWidth - with(density) { GRIP.width.toPx() }
+        val free by remember { derivedStateOf { side.value > 0f && side.value < 1f } }
+        val round by animateDpAsState(if (free) 16.dp else 0.dp, label = "grip")
+        Box(
+            Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { IntOffset((side.value * room).roundToInt(), grip.coerceIn(0f, (tall - GRIP.height.toPx()).coerceAtLeast(0f)).roundToInt()) }
+                // Otherwise Android takes a drag from the edge as "back".
+                .systemGestureExclusion().size(GRIP)
+                .pointerInput(room, tall) {
+                    fun rest() {
+                        left = side.value < .5f
+                        Settings.mark("gripLeft", if (left) 1 else 0)
+                        Settings.mark("gripY", grip.toLong())
+                        // It opens on the side it was put.
+                        x = if (left) far else 0f
+                        Settings.mark("calcX", x.toLong())
+                        scope.launch { side.animateTo(if (left) 0f else 1f) }
+                    }
+                    detectDragGestures(onDragEnd = ::rest, onDragCancel = ::rest) { change, by ->
+                        change.consume()
+                        grip = (grip + by.y).coerceIn(0f, (tall - GRIP.height.toPx()).coerceAtLeast(0f))
+                        val to = (side.value + by.x / room).coerceIn(0f, 1f)
+                        scope.launch { side.snapTo(to) }
+                    }
                 }
+                .clickable(remember { MutableInteractionSource() }, null, onClickLabel = tr("Open calculator", "Buka kalkulator")) { CalcState.open = true }.semantics { contentDescription = tr("Calculator", "Kalkulator") },
+            contentAlignment = if (free) Alignment.Center else if (left) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight,
+        ) {
+            val shape = if (left && !free) AbsoluteRoundedCornerShape(round, 16.dp, 16.dp, round) else if (!free) AbsoluteRoundedCornerShape(16.dp, round, round, 16.dp) else AbsoluteRoundedCornerShape(16.dp)
+            Box(Modifier.size(if (free) 40.dp else 26.dp, if (free) 40.dp else 52.dp).background(c.primary.copy(alpha = .88f), shape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Calculator, null, Modifier.size(18.dp), tint = c.onPrimary)
             }
-            .clickable(onClickLabel = tr("Open calculator", "Buka kalkulator")) { CalcState.open = true }.semantics { contentDescription = tr("Calculator", "Kalkulator") },
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        Box(Modifier.width(18.dp).height(56.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = .85f), RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Calculator, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimary)
         }
     }
 
@@ -161,7 +185,10 @@ fun CalcOverlay(handle: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().win
         Modifier.align(Alignment.TopEnd).offset {
             val room = 8.dp.toPx()
             val at = x.coerceIn(far, 0f)
-            IntOffset((at - room + (1 - out.value) * (wide + room - at)).roundToInt(), y.coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f)).roundToInt())
+            val end = at - room
+            // Out of the side where the handle is.
+            val start = if (left) -constraints.maxWidth.toFloat() else wide
+            IntOffset((end + (1 - out.value) * (start - end)).roundToInt(), y.coerceIn(0f, (tall - 340.dp.toPx()).coerceAtLeast(0f)).roundToInt())
         }.width(WIDTH).onGloballyPositioned { CalcState.place = it.boundsInWindow() },
         shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 10.dp, tonalElevation = 2.dp,
     ) {

@@ -25,6 +25,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.nazowser.core.Settings
+import app.nazowser.core.Updates
 import app.nazowser.download.Downloads
 import app.nazowser.media.PlaybackService
 import app.nazowser.ui.AskDialog
@@ -94,7 +95,7 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
-    override fun onStart() { super.onStart(); Tabs.shown() }
+    override fun onStart() { super.onStart(); Tabs.shown(); Updates.daily() }
     override fun onStop() { super.onStop(); if (!isChangingConfigurations) Tabs.hidden() }
     override fun onDestroy() { super.onDestroy(); Tabs.detach(this); Backstage.close(this) }
 
@@ -122,7 +123,8 @@ class MainActivity : ComponentActivity() {
 
         // Ask about notifications when there is first something to show.
         val downloads by Downloads.list.collectAsState()
-        val needed = Tabs.playing != null || downloads.any { it.busy }
+        val update by Updates.now.collectAsState()
+        val needed = Tabs.playing != null || downloads.any { it.busy } || update.state == Updates.State.LOADING
         val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         LaunchedEffect(needed) {
             if (needed && Build.VERSION.SDK_INT >= 33 && !Prompts.granted(Manifest.permission.POST_NOTIFICATIONS) && Settings.mark("askedNotify") == 0L) {
