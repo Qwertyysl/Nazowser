@@ -165,8 +165,8 @@ const work = `<!doctype html><meta charset=utf-8><title>Kerja</title><script>
 <input name="qty[1][20]" onchange="mi(this)"><input name="qty[1][21]" onchange="mi(this)"><input name=kos onchange="mf(this,2)">
 <input name=unit_price><input name=price_type><input name=grn_barcode autocapitalize=on><input name=remark><input name=u placeholder=Username>
 <input name=own inputmode=tel><input type=hidden name=a value=1><button name=cara value=csv>Eksport</button></form><iframe srcdoc="<p>resit</p>"></iframe>`;
-const desk = async (keyboard = true, body = work, usual = true) => {
-    const p = await (await browser.newContext({ hasTouch: true, viewport: { width: 400, height: 700 } })).newPage();
+const desk = async (keyboard = true, body = work, usual = true, phone = { hasTouch: true, viewport: { width: 400, height: 700 } }) => {
+    const p = await (await browser.newContext(phone)).newPage();
     const posts = [];
     p.on('pageerror', e => { throw e; });
     await p.route('**/*', r => {
@@ -324,10 +324,53 @@ Object.assign(checks, {
         await p.keyboard.type('0012345678905'); await p.keyboard.press('Enter');
         assert.equal(await p.evaluate(() => dapat), '0012345678905');
     },
+    // The page is made shorter by the keyboard, as the app does.
+    async 'a field that is tapped comes to the middle of what the keyboard leaves'() {
+        const rows = n => Array.from({ length: n }, (_, i) => `<p style="margin:0;height:70px"><input name=f${i} style="height:30px"></p>`).join('');
+        const phone = async body => { const { p } = await desk(true, `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0">${body}`, false, { viewport: { width: 400, height: 780 }, hasTouch: true, isMobile: true }); return p; };
+        const keyboard = (p, on) => p.setViewportSize({ width: 400, height: on ? 420 : 780 });
+        const tap = async (p, name, wait = 200) => { const b = await p.locator(`[name=${name}]`).boundingBox(); await p.touchscreen.tap(b.x + 20, b.y + 15); await p.waitForTimeout(wait); };
+        const at = (p, name) => p.evaluate(n => { const r = document.querySelector(`[name=${n}]`).getBoundingClientRect(); return Math.round((r.top + r.height / 2) / visualViewport.height * 100); }, name);
+        const near = (n, what) => assert.ok(n > 40 && n < 60, `${what}: ${n}%`);
+        const top = p => p.evaluate(() => scrollY);
+
+        const p = await phone(rows(30));
+        await tap(p, 'f9', 50);
+        assert.equal(await top(p), 0, 'moved before the keyboard came');
+        await keyboard(p, true); await p.waitForTimeout(200);
+        near(await at(p, 'f9'), 'first field');
+        // On to the next with the keyboard up; its tap still counts as one.
+        await p.evaluate(() => { tekan = 0; document.querySelector('[name=f11]').addEventListener('click', () => tekan++); });
+        await tap(p, 'f11');
+        near(await at(p, 'f11'), 'next field');
+        assert.equal(await p.evaluate(() => tekan), 1);
+        // The last one, with nothing below it.
+        await p.evaluate(() => scrollTo(0, 1e6)); await tap(p, 'f29');
+        near(await at(p, 'f29'), 'last field');
+        await p.evaluate(() => document.activeElement.blur()); await keyboard(p, false); await p.waitForTimeout(600);
+        assert.equal(await p.evaluate(() => document.documentElement.scrollHeight), 2100, 'the room was not taken back');
+        // A scanner brings no keyboard.
+        await p.evaluate(() => scrollTo(0, 0)); await tap(p, 'f8', 700);
+        near(await at(p, 'f8'), 'without a keyboard');
+
+        // In a box that scrolls, as tables of stock do.
+        const box = await phone(`<div style="height:100vh;overflow:auto">${rows(30)}</div>`);
+        await tap(box, 'f9', 50); await keyboard(box, true); await box.waitForTimeout(200);
+        near(await at(box, 'f9'), 'in a box');
+
+        // What stays put, and what the page picks itself, does not move the page.
+        const bar = await phone(`<div style="position:sticky;top:0"><input name=cari></div>${rows(30)}`);
+        await bar.evaluate(() => scrollTo(0, 500)); await tap(bar, 'cari', 50); await keyboard(bar, true); await bar.waitForTimeout(200);
+        assert.equal(await top(bar), 500, 'a bar that stays');
+        const own = await phone(rows(30));
+        await own.evaluate(() => document.querySelector('[name=f9]').focus({ preventScroll: true })); await own.waitForTimeout(700);
+        assert.equal(await top(own), 0, 'focus by the page');
+    },
 });
 
 let failed = 0;
-await Promise.all(Object.entries(checks).map(async ([ name, run ]) => {
+// Part of a name after the folder runs just those.
+await Promise.all(Object.entries(checks).filter(([ name ]) => name.includes(process.argv[3] ?? '')).map(async ([ name, run ]) => {
     try { await run(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 30).join('\n     ')); }
 }));
 await browser.close();

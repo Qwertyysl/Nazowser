@@ -237,5 +237,61 @@
         };
         if (document.activeElement) enter(document.activeElement);
     }
+    // ---- The field in the middle of the screen ---------------------------
+
+    // The engine only brings a field just into view, often right above the
+    // keyboard. It is moved once, when the room that is left is known.
+    const typed = e => e instanceof HTMLTextAreaElement || e instanceof HTMLInputElement && !/^(?:button|submit|reset|image|checkbox|radio|range|color|file|hidden)$/.test(e.type);
+    const wanted = () => { const e = document.activeElement; return e && typed(e) && !e.readOnly && !e.disabled ? e : null; };
+    // Without the zoom of two fingers, which is no keyboard.
+    const room = () => visualViewport.height * visualViewport.scale;
+    let tall = 0, wide = 0, last = 0, timers = [], touched = false, spare = null;
+    const measure = () => {
+        last = room();
+        if (wide !== innerWidth) { wide = innerWidth; tall = 0; }
+        tall = Math.max(tall, last);
+    };
+    const later = (job, ...times) => { timers.forEach(clearTimeout); timers = times.map(t => setTimeout(job, t)); };
+    // What stays on the screen by itself has its place.
+    const stuck = e => { for (; e && e !== document.documentElement; e = e.parentElement) if (/fixed|sticky/.test(getComputedStyle(e).position)) return true; return false; };
+    const middle = () => {
+        const e = wanted();
+        if (!e || stuck(e)) return;
+        const v = visualViewport;
+        const off = () => { const r = e.getBoundingClientRect(); return r.top + r.height / 2 - v.offsetTop - v.height / 2; };
+        // Big ones the engine has to follow the caret in; near enough is no reason to move.
+        if (e.getBoundingClientRect().height > v.height * .6 || Math.abs(off()) < v.height * .08) return;
+        e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        // The last fields of a page have nothing below them to scroll to.
+        const missing = Math.ceil(off());
+        if (missing < v.height * .08) return;
+        if (!spare) { spare = document.createElement('div'); spare.style.cssText = 'all:initial;display:block;width:1px;pointer-events:none'; spare.setAttribute('aria-hidden', 'true'); }
+        spare.style.height = `${(parseFloat(spare.style.height) || 0) + missing}px`;
+        if (!spare.isConnected) document.documentElement.append(spare);
+        e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    };
+    const leaveRoom = () => { if (spare) { spare.remove(); spare.style.height = '0'; } };
+    if (globalThis.visualViewport) {
+        measure();
+        // A page that picks a field by itself as it opens stays at its top.
+        for (const t of [ 'pointerdown', 'keydown' ]) window.addEventListener(t, e => { touched = touched || e.isTrusted; }, true);
+        // A finger that scrolls knows better.
+        window.addEventListener('touchmove', () => later(() => {}), { capture: true, passive: true });
+        window.addEventListener('focusin', e => {
+            if (!touched || !typed(e.target)) return;
+            // After the tap has reached the page, or it would hit something else.
+            // With no keyboard yet one is on its way; a scanner brings none, and
+            // a frame is not told when it comes.
+            if (tall - last > 120) later(middle, 80); else if (globalThis.top === globalThis) later(middle, 500); else later(middle, 500, 1000);
+        }, true);
+        window.addEventListener('focusout', () => setTimeout(() => { if (!wanted()) leaveRoom(); }, 400), true);
+        visualViewport.addEventListener('resize', () => {
+            const before = last;
+            measure();
+            if (touched && last < before - 40) later(middle, 60);
+            else if (last > before + 40) later(leaveRoom, 60);
+        });
+    }
+
     if (config.late) document.documentElement.setAttribute('data-nazo-keys', '');
 })();

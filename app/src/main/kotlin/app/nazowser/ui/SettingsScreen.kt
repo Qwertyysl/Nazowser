@@ -410,7 +410,7 @@ private fun ClearDialog(onClose: () -> Unit) {
             Button({
                 if (history) Db.clearHistory()
                 if (inputs) { Db.clearInputs(); Tabs.list.forEach { it.usual = null } }
-                if (cookies) { Settings.update { copy(signedIn = emptySet(), trusted = emptySet()) }; CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }
+                if (cookies) { Settings.update { copy(signedIn = emptySet(), trusted = emptySet(), unnamed = emptySet()) }; CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }
                 if (cache) {
                     (Tabs.list.firstNotNullOfOrNull { it.view } ?: android.webkit.WebView(context)).clearCache(true)
                     Db.io.execute { File(context.cacheDir, "images").listFiles()?.forEach { it.delete() } }

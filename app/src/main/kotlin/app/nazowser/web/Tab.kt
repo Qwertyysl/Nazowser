@@ -53,6 +53,11 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var retried: String? = null
     /** Address of the page now loading when a form was posted to it. */
     @Volatile var sent: String? = null
+    /** Documents of this page that [Unnamed] fetched. */
+    val unnamed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Address that only led on to another, and how many did so in a row. */
+    @Volatile var passing: String? = null
+    val hops = AtomicInteger()
     /** HTTP status of the page now loading, when it is an error. */
     var status = 0
     var fullscreen by mutableStateOf<View?>(null)

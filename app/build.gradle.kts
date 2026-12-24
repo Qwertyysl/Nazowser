@@ -69,6 +69,9 @@ android {
             it.systemProperty("java.library.path", rootProject.file("rust/target/host").path)
             it.systemProperty("nazo.shots", layout.buildDirectory.dir("shots").get().asFile.path)
             it.maxHeapSize = "3g"
+            // A process can load the Rust core for one test class only.
+            it.setForkEvery(1)
+            it.maxParallelForks = 2
         }
     }
 }

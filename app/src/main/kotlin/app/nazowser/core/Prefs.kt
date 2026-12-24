@@ -40,6 +40,8 @@ data class Prefs(
     val signedIn: Set<String> = emptySet(),
     /** Those of them the user wants compressed all the same. */
     val trusted: Set<String> = emptySet(),
+    /** Sites that answer an app differently from a browser: origin, space, the words they gave the app. */
+    val unnamed: Set<String> = emptySet(),
     val dns: String = "",
     /** User-defined servers, as JSON in the format of `assets/dns.json`. */
     val customDns: Set<String> = emptySet(),
@@ -111,6 +113,7 @@ object Settings {
             heavy = strings("heavy", d.heavy),
             signedIn = strings("signedIn", d.signedIn),
             trusted = strings("trusted", d.trusted),
+            unnamed = strings("unnamed", d.unnamed),
             language = enum("language", d.language),
             calculator = store.getBoolean("calculator", d.calculator),
         )
@@ -154,6 +157,7 @@ object Settings {
             putStringSet("heavy", p.heavy)
             putStringSet("signedIn", p.signedIn)
             putStringSet("trusted", p.trusted)
+            putStringSet("unnamed", p.unnamed)
             putString("language", p.language.name)
             putBoolean("calculator", p.calculator)
         }

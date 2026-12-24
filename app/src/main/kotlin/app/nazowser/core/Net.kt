@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.Proxy
 
 /** One entry of `assets/dns.json`, or one the user typed in. */
 data class DnsServer(val id: String, val name: String, val kind: String, val host: String, val tags: List<String>, val region: String, val json: String) {
@@ -48,6 +50,8 @@ object Net {
     val dnsError = MutableStateFlow<String?>(null)
     val online = MutableStateFlow(true)
     val metered = MutableStateFlow(false)
+    /** The way pages take while a DNS server is chosen. */
+    @Volatile var proxy: Proxy? = null; private set
     val dnsSupported get() = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
 
     val servers: List<DnsServer> by lazy {
@@ -100,12 +104,14 @@ object Net {
             if (dnsSupported && ready.isCompleted) withContext(Dispatchers.Main) {
                 ProxyController.getInstance().clearProxyOverride(Runnable::run) { Native.stopProxy() }
             }
+            proxy = null
             Native.setDns(null)
             dnsError.value = null
             ready.complete(Unit)
             return
         }
         val port = Native.startProxy()
+        proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port.coerceAtLeast(1)))
         withContext(Dispatchers.Main) {
             // No direct fallback: that would leak lookups to the network's DNS.
             // An unusable port makes pages fail visibly instead.

@@ -84,8 +84,6 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
             allowFileAccess = false
             allowContentAccess = false
         }
-        // Do not tell every site which app this is.
-        if (has(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
         if (has(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)) WebSettingsCompat.setDownloadFaviconsEnabled(settings, false)
         if (has(WebViewFeature.PAYMENT_REQUEST)) WebSettingsCompat.setPaymentRequestEnabled(settings, true)
         if (has(WebViewFeature.WEB_AUTHENTICATION)) WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER)
@@ -371,17 +369,18 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
 }
 
 private class Client(private val tab: Tab) : WebViewClient() {
-    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = Blocker.intercept(tab, request).also {
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        Blocker.intercept(tab, request)?.let { return it }
         // Redirects and scripts can reach a site without asking us first.
-        if (it == null && (request.isForMainFrame || request.requestHeaders["Accept"]?.startsWith("text/html") == true)) {
-            val url = request.url.toString()
-            if (request.isForMainFrame) { tab.page = url; tab.sent = url.takeIf { request.method == "POST" } }
-            Tabs.main.post {
-                tab.view?.prepare(url)
-                // Nothing else says that a page is on its way before it answers.
-                if (request.isForMainFrame && tab.view == view) { tab.loading = true; tab.status = 0 }
-            }
+        if (!request.isForMainFrame && request.requestHeaders["Accept"]?.startsWith("text/html") != true) return null
+        val url = request.url.toString()
+        if (request.isForMainFrame) { tab.page = url; tab.sent = url.takeIf { request.method == "POST" }; tab.unnamed.clear() }
+        Tabs.main.post {
+            tab.view?.prepare(url)
+            // Nothing else says that a page is on its way before it answers.
+            if (request.isForMainFrame && tab.view == view) { tab.loading = true; tab.status = 0 }
         }
+        return Unnamed.fetch(tab, request)
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -427,7 +426,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.page = url
         tab.canBack = view.canGoBack()
         tab.canForward = view.canGoForward()
-        if (!isReload && url.startsWith("http")) Db.visit(url, view.title.orEmpty().ifBlank { url })
+        if (!isReload && url.startsWith("http") && url != tab.passing) Db.visit(url, view.title.orEmpty().ifBlank { url })
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
@@ -444,6 +443,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         if (view.copyBackForwardList().size > 0) tab.painted = true
         Tabs.save()
         tab.view?.lateScripts()
+        Unnamed.look(tab, view)
         // Servers that fail often answer with nothing at all. Say so.
         if (url.startsWith("http")) view.evaluateJavascript("(() => { const b = document.body; return !document.scripts.length && (!b || !b.childElementCount && !b.textContent.trim()); })()") {
             if (it == "true" && tab.error == null && !tab.loading && tab.url == url) {
