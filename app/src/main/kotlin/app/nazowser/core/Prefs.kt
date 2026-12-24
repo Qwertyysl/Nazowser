@@ -63,6 +63,8 @@ data class Prefs(
     val smartKeyboard: Boolean = true,
     /** Learn what is typed again and again in a field, and offer it there. */
     val usual: Boolean = true,
+    /** Keep passwords in this app, and the phone's autofill out of it. */
+    val logins: Boolean = true,
     /** Pull a page down to load it again. */
     val pull: Boolean = true,
     /** Look for a new version once a day. */
@@ -112,6 +114,7 @@ object Settings {
             startPage = store.getString("startPage", null).orEmpty(),
             smartKeyboard = store.getBoolean("smartKeyboard", d.smartKeyboard),
             usual = store.getBoolean("usual", d.usual),
+            logins = store.getBoolean("logins", d.logins),
             pull = store.getBoolean("pull", d.pull),
             updates = store.getBoolean("updates", d.updates),
             popups = strings("popups", d.popups),
@@ -158,6 +161,7 @@ object Settings {
             putString("startPage", p.startPage)
             putBoolean("smartKeyboard", p.smartKeyboard)
             putBoolean("usual", p.usual)
+            putBoolean("logins", p.logins)
             putBoolean("pull", p.pull)
             putBoolean("updates", p.updates)
             putStringSet("popups", p.popups)

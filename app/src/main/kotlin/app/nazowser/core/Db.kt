@@ -121,6 +121,8 @@ object Db {
         db.rawQuery("SELECT value FROM inputs WHERE site=?1 AND field=?2 AND n>1 ORDER BY n/(1.0+(CAST(?3 AS INTEGER)-last)/1209600000.0) DESC, last DESC", arrayOf(site, field, "$now"))
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
     fun forgetInput(site: String, field: String, value: String) = io.execute { db.delete("inputs", "site=? AND field=? AND value=?", arrayOf(site, field, value)) }
+    /** In any field. */
+    fun forgetInput(site: String, value: String) = io.execute { db.delete("inputs", "site=? AND value=?", arrayOf(site, value)) }
     fun clearInputs() = io.execute { db.delete("inputs", null, null) }
 
     // Speed dial

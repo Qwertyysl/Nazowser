@@ -45,6 +45,7 @@ class Usual(private val site: String, private val key: String, private val id: S
             if (origin.scheme != "http" && origin.scheme != "https" || tab.view != view) return
             // Only that one was typed, never what.
             if (m.optString("t") == "secret") { Blocker.signedIn(origin.host.orEmpty()); Blocker.signedIn(hostOf(tab.url)); return }
+            if (isMainFrame && m.optString("t").startsWith("login")) return SignIn.heard(tab, view, m, origin, reply)
             if (!Settings.now.usual) return
             val site = origin.toString()
             val id = m.optString("id").take(60)

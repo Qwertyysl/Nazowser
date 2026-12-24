@@ -199,6 +199,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
 
     private fun applySettings() {
         val p = Settings.now
+        importantForAutofill = if (p.logins) IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else IMPORTANT_FOR_AUTOFILL_AUTO
         // Pages that name no colour expect white; on a dark theme their black
         // text would vanish. Darkened pages bring light text instead.
         setBackgroundColor(if (p.darkPages && has(WebViewFeature.ALGORITHMIC_DARKENING)) Color.TRANSPARENT else Color.WHITE)
@@ -239,7 +240,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         val config = JSONObject()
             .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
             .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
-            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("malay", p.language == app.nazowser.core.Language.MALAY).put("late", !scriptsSupported)
+            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("logins", p.logins).put("malay", p.language == app.nazowser.core.Language.MALAY).put("late", !scriptsSupported)
         return App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
     }
 
@@ -292,6 +293,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         (parent as? ViewGroup)?.removeView(this)
         gone = true
         tab.usual = null
+        tab.signIn = null
         if (printing) return
         stopLoading()
         // Chromium holds back taps in every tab until a dialog is answered, and
@@ -449,6 +451,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.offline = false
         tab.media = null
         tab.usual = null
+        tab.signIn = null
         tab.view?.bridge?.forget()
         tab.resetCount()
     }
@@ -479,6 +482,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.view?.lateScripts()
         Unnamed.look(tab, view)
         Twice.ask(tab, tab.url)
+        SignIn.settle(tab)
         // Servers that fail often answer with nothing at all. Say so.
         if (url.startsWith("http")) view.evaluateJavascript("(() => { const b = document.body; return !document.scripts.length && (!b || !b.childElementCount && !b.textContent.trim()); })()") {
             if (it == "true" && tab.error == null && !tab.loading && tab.url == url) {

@@ -67,6 +67,12 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var view: NazoWebView? by mutableStateOf(null)
     /** For the field the user is in, when they have typed the same there before. */
     var usual by mutableStateOf<Usual?>(null)
+    /** For the sign-in form on the page, when something is kept for its site. */
+    var signIn by mutableStateOf<SignIn?>(null)
+    /** That form, also while what is kept is being looked up. */
+    var signingIn = ""
+    var typed: SignIn.Typed? = null
+    var keep by mutableStateOf<SignIn.Keep?>(null)
     /** What was found more than once in the list on the page. */
     var twice by mutableStateOf<Twice?>(null)
     /** Asked of pages that list items, once they are loaded. */

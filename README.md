@@ -13,6 +13,7 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 - **Bahasa**: English secara lalai, Melayu dalam Settings › General and language.
 - **Sistem kerja web**: papan nombor untuk medan kuantiti dan harga dengan butang tukar 123 / ABC, kotak yang ditekan bergerak ke tengah skrin, kod daripada scanner masuk tanpa diubah, teks yang selalu ditaip di satu ruang dicadangkan di situ, borang yang memulangkan fail, cetak atau simpan PDF, popup sebagai tetingkap terapung di atas laman asal, dialog laman ikut rupa app, mesej yang jelas bila pelayan hantar halaman kosong, dan laman yang melayan app lain daripada browser (teks kosong menggantikan dialog) dibuka seperti dalam browser.
 - **Barang berganda**: di laman yang menyenaraikan barang, satu tekan menanda semua yang ada lebih dari sekali.
+- **Kata laluan** disimpan bersulit dalam app sahaja: tiada akaun, tiada sandaran, dan autofill telefon tak digunakan. App tanya selepas log masuk, satu tekan untuk isi semula, dan senarainya dibuka dengan kunci skrin.
 - **Kalkulator** terapung di tepi skrin, dengan formula sendiri seperti `untung = jual - kos`; jawapan boleh diisi terus ke laman.
 - **Statistik**: apa dan berapa banyak yang disekat, data gambar dan masa video yang dijimatkan, dengan graf 7, 30 dan 90 hari. Disimpan dalam telefon sahaja.
 - **Material 3**: bar alamat di atas atau bawah, senarai tab padat (jalur tab pilihan), tema, warna, dail besar di laman utama.

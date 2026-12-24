@@ -165,7 +165,7 @@ const work = `<!doctype html><meta charset=utf-8><title>Kerja</title><script>
 <input name="qty[1][20]" onchange="mi(this)"><input name="qty[1][21]" onchange="mi(this)"><input name=kos onchange="mf(this,2)">
 <input name=unit_price><input name=price_type><input name=grn_barcode autocapitalize=on><input name=remark><input name=u placeholder=Username>
 <input name=own inputmode=tel><input type=hidden name=a value=1><button name=cara value=csv>Eksport</button></form><iframe srcdoc="<p>resit</p>"></iframe>`;
-const desk = async (keyboard = true, body = work, usual = true, phone = { hasTouch: true, viewport: { width: 400, height: 700 } }) => {
+const desk = async (keyboard = true, body = work, usual = true, phone = { hasTouch: true, viewport: { width: 400, height: 700 } }, logins = false) => {
     const p = await (await browser.newContext(phone)).newPage();
     const posts = [];
     p.on('pageerror', e => { throw e; });
@@ -178,7 +178,7 @@ const desk = async (keyboard = true, body = work, usual = true, phone = { hasTou
     });
     await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => sent.push(JSON.parse(m)) }; globalThis.nazo = port;
         globalThis.keys = { sent: [], postMessage: m => keys.sent.push(JSON.parse(m)) }; globalThis.nazoKeys = keys;`);
-    for (const n of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: js(n).replace('/*CONFIG*/{}', JSON.stringify({ keyboard, usual })) });
+    for (const n of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: js(n).replace('/*CONFIG*/{}', JSON.stringify({ keyboard, usual, logins })) });
     await p.goto('https://kerja.example/');
     return { p, posts };
 };
@@ -251,9 +251,9 @@ Object.assign(checks, {
 
 const fields = `<!doctype html><meta charset=utf-8><style>input{display:block}</style><script>sah = [];</script><form action="/simpan" onsubmit="return false">
 <input name="catatan[7]" onchange="sah.push(this.value)"><input name="catatan[8]"><input name=do_no><input name=qty><input name=u placeholder=Username>
-<input type=password name=p1><input name=p2 placeholder="Kata laluan"><input name=pin><input name=x1 autocomplete=cc-number><input name=x2 autocomplete=one-time-code>
+<input type=password name=p1 form=lain><input name=p2 placeholder="Kata laluan"><input name=pin><input name=x1 autocomplete=cc-number><input name=x2 autocomplete=one-time-code>
 <input name=x3 style="-webkit-text-security:disc"><input name=x4 readonly value=a><input type=search name=x5><input type=number name=x6><textarea name=sebab></textarea>
-<label>Alamat hantar <input></label><input name=cepat onkeydown="if (event.key === 'Enter') this.value = ''"></form>`;
+<label>Alamat hantar <input></label><input name=cepat onkeydown="if (event.key === 'Enter') this.value = ''"></form><form id=lain></form>`;
 const learnt = p => p.evaluate(() => keys.sent.filter(m => m.t === 'learn').map(m => [ m.key, m.value ]));
 const write = async (p, name, text) => { await p.focus(`[name="${name}"]`); await p.evaluate(() => { if (!document.activeElement.readOnly) document.activeElement.value = ''; }); await p.keyboard.type(text); await p.evaluate(() => document.activeElement.blur()); };
 const answer = (p, m) => p.evaluate(m => keys.onmessage({ data: JSON.stringify({ ...m, id: m.id ?? keys.sent.findLast(s => s.t === 'at').id }) }), m);
@@ -269,7 +269,7 @@ Object.assign(checks, {
         await p.focus('[name=cepat]'); await p.keyboard.type('ok'); await p.keyboard.press('Enter');
         await p.focus('[name=u]'); await p.keyboard.type('ali'); await p.keyboard.press('Enter');
         await p.evaluate(() => document.activeElement.blur());
-        assert.deepEqual(await learnt(p), [ [ 'catatan[#]', '-' ], [ 'catatan[#]', 'tiada stok' ], [ 'sebab', 'rosak' ], [ 'Alamat hantar', 'Gudang 2' ], [ 'cepat', 'ok' ], [ 'u', 'ali' ] ]);
+        assert.deepEqual(await learnt(p), [ [ 'catatan[#]', '-' ], [ 'catatan[#]', 'tiada stok' ], [ 'sebab', 'rosak' ], [ 'Alamat hantar', 'Gudang 2' ], [ 'cepat', 'ok' ] ], 'and not who signs in');
         // Only looked at, or filled in by the page itself.
         await p.evaluate(() => { keys.sent.length = 0; const e = document.querySelector('[name=sebab]'); e.focus(); e.value = 'laman'; e.dispatchEvent(new Event('input', { bubbles: true })); e.blur(); });
         assert.deepEqual(await learnt(p), []);
@@ -429,6 +429,83 @@ Object.assign(checks, {
         const own = await phone(rows(30));
         await own.evaluate(() => document.querySelector('[name=f9]').focus({ preventScroll: true })); await own.waitForTimeout(700);
         assert.equal(await top(own), 0, 'focus by the page');
+    },
+});
+
+const door = `<!doctype html><meta charset=utf-8><form id=f onsubmit="return false"><input name=cari><input name=u placeholder=Username><input name=cawangan placeholder=Branch>
+<input type=password name=p><button type=button id=mata onclick="p=document.querySelector('[name=p]');p.type=p.type==='text'?'password':'text'">Lihat</button><button id=masuk>Masuk</button></form><a href="/lupa" id=lupa>Lupa?</a>
+<input name=lain>`;
+const gate = body => desk(true, body, true, undefined, true);
+const said = (p, t) => p.evaluate(t => keys.sent.filter(m => m.t === t), t);
+const type = async (p, name, text) => { await p.focus(`[name="${name}"]`); await p.keyboard.type(text); };
+const kinds = (p, ...ts) => p.evaluate(ts => keys.sent.filter(m => ts.includes(m.t)).map(({ id, ...m }) => m), ts);
+const tapAt = (p, sel) => p.evaluate(s => document.querySelector(s).scrollIntoView(), sel).then(() => p.click(sel));
+Object.assign(checks, {
+    async 'a sign-in is told once with what was typed, and nothing before'() {
+        const { p } = await gate(door);
+        // The form is known before it is touched.
+        assert.equal((await said(p, 'login-at')).length, 1);
+        await type(p, 'u', 'ali'); await type(p, 'p', 'rahsia 1"');
+        assert.deepEqual(await said(p, 'login'), []);
+        // The page scrambles it and empties the field before it is sent.
+        await p.evaluate(() => { const e = document.querySelector('[name=p]'); document.querySelector('#masuk').addEventListener('click', () => { e.value = 'c1ff'; }, true); });
+        await tapAt(p, '#masuk');
+        assert.deepEqual(await said(p, 'login'), [ { t: 'login', user: 'ali', word: 'rahsia 1"' } ]);
+        // Neither ends up with what is usually typed.
+        await p.evaluate(() => document.activeElement.blur());
+        assert.deepEqual(await learnt(p), []);
+        // The form goes away without another page.
+        assert.deepEqual(await said(p, 'login-in'), []);
+        await p.evaluate(() => f.remove());
+        await p.waitForFunction(() => keys.sent.some(m => m.t === 'login-in'));
+    },
+    async 'a sign-in with Enter, one shown in clear, and one by a script outside a form'() {
+        const enter = (await gate(door)).p;
+        await type(enter, 'u', 'ali'); await type(enter, 'p', 'x1'); await enter.keyboard.press('Enter');
+        assert.deepEqual(await kinds(enter, 'login'), [ { t: 'login', user: 'ali', word: 'x1' } ]);
+        const clear = (await gate(door)).p;
+        await tapAt(clear, '[name=p]'); await tapAt(clear, '#mata'); await type(clear, 'p', 'x2'); await tapAt(clear, '#masuk');
+        assert.deepEqual(await kinds(clear, 'login').then(l => l.pop()), { t: 'login', user: '', word: 'x2' });
+        const loose = (await gate(`<div><input name=id_pekerja><input type=password name=p><div role=button id=go style="padding:9px">Masuk</div></div><a id=lupa href="/lupa" onclick="return false">Lupa</a>`)).p;
+        await type(loose, 'id_pekerja', '77'); await type(loose, 'p', 'x3');
+        await tapAt(loose, '#lupa');
+        assert.deepEqual(await kinds(loose, 'login'), []);
+        await tapAt(loose, '#go');
+        assert.deepEqual(await kinds(loose, 'login'), [ { t: 'login', user: '77', word: 'x3' } ]);
+    },
+    async 'a picked login fills both fields, only for the form it was asked for'() {
+        const { p } = await gate(door);
+        await p.evaluate(() => { heard = []; for (const t of [ 'input', 'change' ]) document.addEventListener(t, e => heard.push(t + ' ' + e.target.name)); });
+        const id = (await said(p, 'login-at'))[0].id;
+        const give = m => p.evaluate(m => keys.onmessage({ data: JSON.stringify(m) }), { t: 'login', user: 'ali', word: 'rahsia', ...m });
+        const have = () => p.evaluate(() => [ 'cari', 'u', 'cawangan', 'p', 'lain' ].map(n => document.querySelector(`[name=${n}]`).value));
+        await give({ id: 'lain' });
+        assert.deepEqual(await have(), [ '', '', '', '', '' ]);
+        await give({ id });
+        assert.deepEqual(await have(), [ '', 'ali', '', 'rahsia', '' ]);
+        assert.ok((await p.evaluate(() => heard)).includes('input p'));
+        await tapAt(p, '#masuk');
+        assert.deepEqual(await kinds(p, 'login'), [ { t: 'login', user: 'ali', word: 'rahsia' } ]);
+        // On to a field that has nothing to do with it.
+        await p.focus('[name=lain]');
+        assert.equal((await said(p, 'login-gone')).length, 1);
+        await give({ id, word: 'lagi' });
+        assert.equal((await have())[3], 'rahsia');
+        await p.focus('[name=u]');
+        assert.equal((await said(p, 'login-at')).length, 2);
+    },
+    async 'no sign-in is seen in frames, card forms, new passwords, or when it is off'() {
+        const quiet = async (p, frame = p) => {
+            for (const e of await frame.$$('input')) { await e.focus(); await p.keyboard.type('123'); }
+            await p.keyboard.press('Enter'); await p.waitForTimeout(50);
+            return frame.evaluate(() => keys.sent.filter(m => m.t.startsWith('login')));
+        };
+        for (const body of [ '<form onsubmit="return false"><input name=n><input name=no autocomplete=cc-number><input type=password name=x></form>', '<form onsubmit="return false"><input name=n><input type=password name=cvv></form>', '<form onsubmit="return false"><input name=u><input type=password name=a><input type=password name=b></form>' ])
+            assert.deepEqual(await quiet((await gate(body)).p), [], body);
+        const { p } = await gate(`<iframe srcdoc="<form onsubmit='return false'><input name=u><input type=password name=p></form>"></iframe>`);
+        assert.deepEqual(await quiet(p, p.frames()[1]), []);
+        assert.deepEqual(await quiet((await desk(true, door)).p), []);
+        assert.equal(await p.evaluate(() => typeof nazoKeys), 'undefined');
     },
 });
 

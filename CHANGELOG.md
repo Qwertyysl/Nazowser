@@ -2,6 +2,12 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.4
+
+- Passwords: after you sign in to a site, Nazowser offers to keep the password, and one tap fills it in the next time. They stay encrypted in the app, never in an account or a backup. See, add, change and delete them in Settings, Passwords, behind your screen lock
+- Find duplicates is offered on the items of a Stock Take too
+- User names of sign-in forms are no longer learnt as text you usually type
+
 ## 0.2.3
 
 - Find duplicates is offered on the items of a Goods Receiving Note, and no longer on those of a Goods Receiving Record

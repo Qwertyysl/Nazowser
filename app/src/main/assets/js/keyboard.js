@@ -141,6 +141,12 @@
     const hidden = new WeakSet();
     const labels = e => [ ...(e.labels ?? []) ].map(l => l.textContent.trim()).filter(t => t && t.length < 40).join(' ');
     const hints = e => [ e.name, e.id, e.placeholder, e.getAttribute('aria-label'), labels(e) ].join(' ');
+    const account = /user[\s_-]?(?:name|id)|log[\s_-]?in|nama pengguna/i;
+    const isWord = e => e instanceof HTMLInputElement && (e.type === 'password' || hidden.has(e));
+    const seen = e => e.isConnected && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+    // Fields of a form or, for `null`, those that are in none.
+    const inputs = form => form ? [ ...form.elements ].filter(e => e instanceof HTMLInputElement) : [ ...document.querySelectorAll('input') ].filter(e => !e.form);
+    const beside = e => inputs(e.form).some(i => isWord(i) && seen(i));
     const usable = e => {
         if (e instanceof HTMLInputElement) {
             if (e.type === 'password') hidden.add(e);
@@ -150,6 +156,8 @@
         if (/\bcc-|one-time-code|password/.test(e.getAttribute('autocomplete') ?? '')) return false;
         if ((getComputedStyle(e).webkitTextSecurity || 'none') !== 'none') return false;
         const text = hints(e);
+        // Who signs in is not for the list either, which is in the phone's backup.
+        if (account.test(text) || /\busername\b/.test(e.getAttribute('autocomplete') ?? '') || beside(e)) return false;
         return !secret.test(text) && !some(words(text), secrets);
     };
     const named = e => (e.name || labels(e) || e.getAttribute('aria-label') || e.placeholder || e.id || '').trim().replace(/\d+/g, '#').slice(0, 80);
@@ -175,6 +183,10 @@
         window.removeEventListener('input', told, true);
         port.postMessage('{"t":"secret"}');
     }, true);
+
+    let usualSaid = null, loginSaid = null;
+    if (port) port.onmessage = e => { const m = JSON.parse(e.data); (m.t === 'login' ? loginSaid : usualSaid)?.(m); };
+    if (port) window.addEventListener('pointerdown', e => { if (e.target?.type === 'password') hidden.add(e.target); }, true);
 
     if (port && config.usual) {
         let now = null, count = 0;
@@ -217,7 +229,6 @@
             now.typed = true;
             tell();
         };
-        window.addEventListener('pointerdown', e => { if (e.target?.type === 'password') hidden.add(e.target); }, true);
         window.addEventListener('focusin', e => enter(e.target), true);
         window.addEventListener('focusout', leave, true);
         window.addEventListener('input', e => {
@@ -230,13 +241,103 @@
         window.addEventListener('submit', learn, true);
         window.addEventListener('pagehide', leave);
         visualViewport?.addEventListener('resize', clear);
-        port.onmessage = e => {
-            const m = JSON.parse(e.data);
+        usualSaid = m => {
             if (!now || m.id !== now.id) return;
             if (m.t === 'known') { now.known = true; tell(); clear(); } else if (m.t === 'fill') fill(m.text);
         };
         if (document.activeElement) enter(document.activeElement);
     }
+
+    // ---- Signing in ------------------------------------------------------
+
+    // Tells the app that there is a form to sign in with, and what was typed
+    // in it when it is sent. The app asks the user before it keeps anything, and
+    // sends a password only when they tap one. Never in a frame: another site
+    // may have put it there, out of sight.
+    if (port && config.logins && globalThis.top === globalThis) {
+        const post = m => port.postMessage(JSON.stringify(m));
+        const hint = e => (e.getAttribute('autocomplete') ?? '') + ' ' + hints(e);
+        const other = /\bcc-|cvv|cvc|csc|card|\botp\b|\btac\b|one-?time|captcha/i;
+        const who = /user|log.?in|e-?mail|account|akaun|pengguna|staff|\bid\b/i;
+        // With two passwords it is a form to choose a new one.
+        const box = form => {
+            const all = inputs(form), found = all.filter(e => isWord(e) && !e.disabled && seen(e));
+            if (found.length !== 1 || all.some(e => /\bcc-/.test(e.getAttribute('autocomplete') ?? '')) || other.test(hint(found[0]))) return null;
+            const word = found[0];
+            const before = all.slice(0, all.indexOf(word)).filter(e => !isWord(e) && !e.disabled && /^(?:text|email|tel|url|number)$/.test(e.type) && !other.test(hint(e)));
+            const shown = before.filter(seen);
+            const name = before.filter(e => /\busername\b/.test(e.getAttribute('autocomplete') ?? '')).pop() ?? shown.filter(e => who.test(hint(e))).pop() ?? shown.pop() ?? null;
+            return { word, name };
+        };
+        const any = () => { const e = [ ...document.querySelectorAll('input[type=password]') ].find(seen); return e ? box(e.form) : null; };
+
+        // As typed: some pages turn it into something else before it is sent.
+        const typed = new WeakMap();
+        let last = '', at = 0, watch = 0;
+        const going = b => {
+            const word = b && typed.get(b.word);
+            if (!word) return;
+            const user = b.name?.value.trim() ?? '';
+            const same = JSON.stringify([ user, word ]);
+            // The tap on the button and the form that it sends are one.
+            if (same === last && Date.now() - at < 1000) return;
+            last = same;
+            at = Date.now();
+            post({ t: 'login', user, word });
+            // Pages that sign in without loading another take the form away.
+            clearInterval(watch);
+            let n = 0;
+            watch = setInterval(() => {
+                if (!seen(b.word)) post({ t: 'login-in' }); else if (++n < 60) return;
+                clearInterval(watch);
+            }, 500);
+        };
+        window.addEventListener('input', e => { if (e.isTrusted && isWord(e.target)) { hidden.add(e.target); typed.set(e.target, e.target.value); } }, true);
+        window.addEventListener('submit', e => { if (e.target instanceof HTMLFormElement) going(box(e.target)); }, true);
+        window.addEventListener('keydown', e => { if (e.key === 'Enter' && e.isTrusted && e.target instanceof HTMLInputElement) going(box(e.target.form)); }, true);
+        window.addEventListener('click', e => {
+            const b = e.isTrusted && e.target instanceof Element && e.target.closest('button,input,a,[role=button],[onclick]');
+            if (!b || b instanceof HTMLInputElement && !/^(?:submit|button|image)$/.test(b.type)) return;
+            // A link that only leads elsewhere.
+            if (b instanceof HTMLAnchorElement && !/^(?:#|javascript:|$)/i.test(b.getAttribute('href') ?? '')) return;
+            const form = b.form ?? b.closest('form');
+            going(box(form) ?? (form ? null : any()));
+        }, true);
+
+        let now = null, count = 0;
+        const gone = () => { if (now) post({ t: 'login-gone', id: now.id }); now = null; };
+        const offer = b => {
+            if (!b || now && now.word === b.word && now.name === b.name) return;
+            now = { ...b, id: `${Math.random()}/${++count}` };
+            post({ t: 'login-at', id: now.id });
+        };
+        window.addEventListener('focusin', e => {
+            const f = e.target;
+            if (!(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement)) return;
+            const b = f instanceof HTMLInputElement ? box(f.form) : null;
+            if (b && (b.name === f || b.word === f)) offer(b); else if (now && f !== now.name && f !== now.word) gone();
+        }, true);
+        window.addEventListener('pagehide', gone);
+        window.addEventListener('pageshow', () => offer(any()));
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => offer(any()), { once: true }); else offer(any());
+
+        const put = (e, text) => {
+            if (!e || !text || e.disabled || e.value === text || !seen(e)) return;
+            e.focus();
+            e.select();
+            // As typing does, so that the page takes notice.
+            if (document.execCommand('insertText', false, text) && e.value === text) return;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, text);
+            for (const t of [ 'input', 'change' ]) e.dispatchEvent(new Event(t, { bubbles: true }));
+        };
+        loginSaid = m => {
+            if (!now || m.id !== now.id) return;
+            const { name, word } = now;
+            put(name, m.user);
+            put(word, m.word);
+        };
+    }
+
     // ---- The field in the middle of the screen ---------------------------
 
     // The engine only brings a field just into view, often right above the

@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.captureToImage
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.width
@@ -22,7 +23,12 @@ import app.nazowser.core.Loading
 import app.nazowser.ui.LoadingChoices
 import app.nazowser.ui.NazoTheme
 import app.nazowser.ui.PREVIEW
+import app.nazowser.ui.Lock
 import app.nazowser.ui.SettingsPart
+import app.nazowser.ui.siteOf
+import app.nazowser.core.Login
+import app.nazowser.core.Logins
+import app.nazowser.web.SignIn
 import app.nazowser.web.Prompts
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -157,12 +163,14 @@ class ScreensTest {
         fun offered(url: String, title: String = "", vararg headings: String, start: String = "", from: String = "") =
             app.nazowser.web.Twice.offered("https://x.example/$url", title, app.nazowser.web.Twice.Companion.Said(headings.toList(), start, from))
         val v = "s.php?a=view_items"
-        for (u in listOf("goods_receiving_note.php?a=view_items&grr_id=4", "pda/GoodReceivingNote?a=viewItem", "grn/view_item", "s.php?p=Goods%20Receiving%20Note&a=view_item", "$v&grn_id=3")) assertTrue(u, offered(u))
+        for (u in listOf("goods_receiving_note.php?a=view_items&grr_id=4", "pda/GoodReceivingNote?a=viewItem", "grn/view_item", "s.php?p=Goods%20Receiving%20Note&a=view_item", "$v&grn_id=3", "stock_take.php?a=view_items", "pda/StockTake?a=viewItem&grr_id=2", "$v&p=Stock%20Count")) assertTrue(u, offered(u))
         for (u in listOf("goods_receiving_record.php?a=view_items&grn_id=4", "grr.php?a=view_item", "$v&grr_id=3", "pda/good%20receiving%20record/view%20item")) assertTrue(u, !offered(u))
         assertTrue(offered(v, "Goods Receiving Note") && !offered(v, "Goods Receiving Record"))
         assertTrue(!offered(v, "ERP", "Items", "GRR00012") && offered(v, "ERP", "GRN00012 (GRR00003)", "Good Receiving Note", from = "https://x.example/grr.php"))
         assertTrue(!offered(v, start = "Home > Goods Receiving Record > View Items") && offered(v, start = "Home > Goods Receiving Note\nGRR No: 12"))
         assertTrue(!offered(v, start = "Goods Receiving Note | Goods Receiving Record", from = "https://x.example/goods_receiving_record.php?a=open"))
+        assertTrue(offered(v, "Stock Take", from = "https://x.example/grr.php") && offered(v, start = "Home > Stock Take > View Items", from = "https://x.example/grr.php"))
+        assertTrue(!offered(v, "Stock Taken Goods Receiving Record"))
         // Nothing tells, or only words that look alike.
         assertTrue(offered(v) && offered("program_agree.php?a=view_item", "grrr"))
         assertTrue(!app.nazowser.web.Twice.offered("https://x.example/$v", "", null) && !offered("goods_receiving_note.php?a=open"))
@@ -318,6 +326,118 @@ class ScreensTest {
         assertEquals(listOf("-", "lama dulu"), Db.inputs(site, "catatan", now))
         ui.runOnIdle { Prompts.message.value = null; Tabs.closeAll() }
         Db.clearInputs()
+    }
+
+    /** A key like the phone's, that can also be lost. */
+    private class TestSeal : app.nazowser.core.Logins.Seal {
+        var key: javax.crypto.SecretKey? = new()
+        fun new(): javax.crypto.SecretKey = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        private fun cipher() = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        override fun close(plain: ByteArray): ByteArray { val c = cipher(); c.init(1, key ?: new().also { key = it }); return c.iv + c.doFinal(plain) }
+        override fun open(sealed: ByteArray): ByteArray { val c = cipher(); c.init(2, key!!, javax.crypto.spec.GCMParameterSpec(128, sealed, 0, 12)); return c.doFinal(sealed, 12, sealed.size - 12) }
+        override fun forget() { key = null }
+    }
+
+    @Test fun passwords() {
+        fun until(done: () -> Boolean) = ui.waitUntil(5_000) { ui.waitForIdle(); done() }
+        val seal = TestSeal()
+        Logins.seal = seal
+        val site = "https://kerja.example:8443"
+        fun kept(): Logins.Kept { var k: Logins.Kept? = null; Logins.load { k = it }; until { k != null }; return k!! }
+        fun save(l: Login, old: Login? = null): Boolean { var ok: Boolean? = null; Logins.save(l, old) { ok = it }; until { ok != null }; return ok!! }
+
+        assertTrue(save(Login(site, "ali", "rahsia-1")) && save(Login(site, "abu", "rahsia-2")) && save(Login("http://10.0.0.5", "ali", "rahsia-3")))
+        assertTrue(save(Login(site, "ali", "rahsia-4")))
+        Logins.restart()
+        assertEquals(mapOf("abu" to "rahsia-2", "ali" to "rahsia-4"), kept().all.filter { it.site == site }.associate { it.user to it.word })
+        // Where no backup looks, and not to be read there.
+        assertEquals(ui.activity.noBackupFilesDir, Logins.file.parentFile)
+        val sealed = Logins.file.readBytes()
+        assertTrue(sealed.decodeToString().let { "rahsia" !in it && "kerja" !in it && "ali" !in it })
+        assertTrue("rahsia" !in Login(site, "ali", "rahsia").toString())
+
+        // A key that is away for a while costs nothing.
+        val key = seal.key
+        seal.key = seal.new()
+        Logins.restart()
+        assertTrue(kept().broken && !save(Login(site, "baru", "x")))
+        assertTrue(sealed.contentEquals(Logins.file.readBytes()))
+        seal.key = key
+        assertEquals(3, kept().all.size)
+
+        // What is asked after a sign-in.
+        fun question(user: String, word: String, at: String = site) = SignIn.question(kept(), Login(at, user, word))
+        assertTrue(question("ali", "rahsia-4") == null && question("", "rahsia-2") == null)
+        assertEquals("rahsia-4", question("ali", "lain")!!.old!!.word)
+        assertTrue(question("siti", "x")!!.old == null && question("ali", "rahsia-4", "https://kerja.example")!!.old == null)
+        assertEquals("ali", question("", "x", "http://10.0.0.5")!!.login.user)
+        assertEquals(listOf("https://a.example", "http://10.0.0.5:8080", "https://a.example", null, null), listOf("A.example/x?y", "10.0.0.5:8080/pda", "https://a.example:443", "file:///x", "dua kata").map(::siteOf))
+
+        // The phone's own autofill is out of the page's reach, unless this is off.
+        fun autofill() = app.nazowser.web.Around(ui.activity).getSystemService(android.view.autofill.AutofillManager::class.java)
+        assertTrue(autofill() == null && app.nazowser.web.Around(ui.activity).getSystemService(android.app.KeyguardManager::class.java) != null)
+        Settings.update { copy(logins = false) }
+        assertTrue(autofill() != null)
+        Settings.update { copy(logins = true) }
+
+        // The offer to fill in, and the question.
+        val page = Tab(911, "$site/masuk", "Masuk").apply { home = false; painted = true; error = "ujian"; signIn = SignIn("1", kept().all.filter { it.site == site }, null) }
+        ui.runOnIdle { Tabs.list += page; Tabs.select(page) }
+        ui.onNodeWithText("abu").assertExists()
+        shot("passwords-fill")
+        Db.learnInput(site, "u", "siti", 1); Db.learnInput(site, "u", "siti", 2)
+        ui.runOnIdle { page.keep = question("siti", "rahsia-5") }
+        ui.onNodeWithText("abu").assertDoesNotExist()
+        shot("passwords-ask")
+        ui.onNodeWithText("Save").performClick()
+        until { kept().all.any { it.user == "siti" && it.word == "rahsia-5" } }
+        Db.io.submit {}.get()
+        assertEquals(emptyList<String>(), Db.inputs(site, "u", 3))
+        ui.runOnIdle { page.keep = question("siti", "rahsia-6") }
+        ui.onNodeWithText("Update").assertExists()
+        ui.onNodeWithText("Not now").performClick()
+        ui.runOnIdle { page.keep = SignIn.question(Logins.Kept(), Login("https://jangan.example", "a", "b")) }
+        ui.onNodeWithText("Never here").performClick()
+        until { "https://jangan.example" in kept().never }
+        assertTrue(question("a", "b", "https://jangan.example") == null && kept().all.size == 4)
+
+        // Settings: nothing is seen before the screen lock.
+        val lock = Lock.ask
+        var allow = false
+        Lock.ask = { _, done -> done(allow) }
+        menu("Settings")
+        ui.onNodeWithText("Passwords").performScrollTo().performClick()
+        ui.waitForIdle()
+        fun secure() = ui.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
+        assertTrue(secure())
+        ui.onNodeWithText("Saved passwords").performClick()
+        ui.onNodeWithText("abu").assertDoesNotExist()
+        allow = true
+        shot("passwords-1")
+        ui.onNodeWithText("Saved passwords").performClick()
+        ui.onNodeWithText("rahsia-2").assertDoesNotExist()
+        ui.onNodeWithText("abu").performClick()
+        ui.onNodeWithText("rahsia-2").assertExists()
+        shot("passwords-2")
+        ui.onNodeWithText("Change").performClick()
+        ui.onNodeWithText("abu").performTextReplacement("abu bakar")
+        shot("passwords-3")
+        ui.onNodeWithText("Save").performClick()
+        until { kept().all.any { it.user == "abu bakar" && it.word == "rahsia-2" } }
+        assertEquals(4, kept().all.size)
+        ui.onNodeWithText("abu bakar").performClick()
+        ui.onNodeWithText("Delete").performScrollTo().performClick()
+        ui.onNodeWithText("Delete password?").assertExists()
+        ui.onAllNodesWithText("Delete").onLast().performClick()
+        until { kept().all.size == 3 }
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.waitForIdle()
+        assertTrue(!secure())
+        Lock.ask = lock
+        ui.runOnIdle { Tabs.close(page, undo = false) }
+
+        Logins.clear()
+        assertTrue(kept().all.isEmpty() && kept().never.isEmpty() && !Logins.file.exists() && seal.key == null)
     }
 
     @Test fun downloadNotice() {

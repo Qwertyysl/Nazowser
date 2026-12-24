@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.util.Patterns
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +54,8 @@ class MainActivity : ComponentActivity() {
         if (if (savedInstanceState == null) intent.action == Intent.ACTION_MAIN else fresh) Tabs.start()
         setContent {
             val p by Settings.flow.collectAsState()
+            // Neither for our own fields, as those where a password is changed.
+            LaunchedEffect(p.logins) { window.decorView.importantForAutofill = if (p.logins) View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View.IMPORTANT_FOR_AUTOFILL_AUTO }
             NazoTheme(p) {
                 Browser(p, screen) { screen = it }
                 Requests()

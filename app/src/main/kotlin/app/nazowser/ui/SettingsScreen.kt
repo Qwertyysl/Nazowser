@@ -72,6 +72,7 @@ import app.nazowser.BuildConfig
 import app.nazowser.core.Db
 import app.nazowser.core.DialSize
 import app.nazowser.core.Language
+import app.nazowser.core.Logins
 import app.nazowser.core.Net
 import app.nazowser.core.Prefs
 import app.nazowser.core.Saver
@@ -91,7 +92,7 @@ import java.io.File
 /** Settings come in short parts, each about a screen tall. */
 enum class SettingsPart(val icon: ImageVector) {
     LOOK(Icons.Palette), BAR(Icons.Tab), BLOCK(Icons.Shield), SAVER(Icons.Leaf), VIDEO(Icons.Play),
-    DOWNLOAD(Icons.Download), DNS(Icons.Dns), WORK(Icons.Keyboard), GENERAL(Icons.Settings), UPDATE(Icons.Update);
+    DOWNLOAD(Icons.Download), DNS(Icons.Dns), WORK(Icons.Keyboard), LOGINS(Icons.Lock), GENERAL(Icons.Settings), UPDATE(Icons.Update);
 
     val title get() = when (this) {
         LOOK -> tr("Look", "Rupa")
@@ -102,6 +103,7 @@ enum class SettingsPart(val icon: ImageVector) {
         DOWNLOAD -> tr("Downloads", "Muat turun")
         DNS -> "DNS"
         WORK -> tr("Keyboard and tools", "Papan kekunci dan alat")
+        LOGINS -> tr("Passwords", "Kata laluan")
         GENERAL -> tr("General and language", "Umum dan bahasa")
         UPDATE -> tr("Updates", "Kemas kini")
     }
@@ -125,6 +127,7 @@ private fun summary(part: SettingsPart, p: Prefs, blocked: Long) = when (part) {
     SettingsPart.DOWNLOAD -> tr("${p.connections} connections at once", "${p.connections} sambungan serentak")
     SettingsPart.DNS -> Net.find(p)?.name ?: tr("System DNS", "DNS sistem")
     SettingsPart.WORK -> tr("Number pad, calculator, windows", "Papan nombor, kalkulator, tetingkap")
+    SettingsPart.LOGINS -> if (p.logins) tr("Kept in this app only", "Disimpan dalam app ini sahaja") else tr("Off", "Tutup")
     SettingsPart.GENERAL -> "${language.label}, ${p.search.label}"
     SettingsPart.UPDATE -> Updates.now.value.newer?.let { tr("Nazowser ${it.version} is out", "Nazowser ${it.version} dah keluar") } ?: tr("Version ${BuildConfig.VERSION_NAME}", "Versi ${BuildConfig.VERSION_NAME}")
 }
@@ -147,6 +150,7 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, go: (Screen) -> Unit) {
                     SettingsPart.DNS -> Unit
                     SettingsPart.DOWNLOAD -> Download(p)
                     SettingsPart.WORK -> Work(p)
+                    SettingsPart.LOGINS -> LoginPart(p)
                     SettingsPart.GENERAL -> General(p)
                     SettingsPart.UPDATE -> UpdatePart(p)
                 }
@@ -409,19 +413,21 @@ private fun ClearDialog(onClose: () -> Unit) {
     var cookies by remember { mutableStateOf(false) }
     var cache by remember { mutableStateOf(true) }
     var inputs by remember { mutableStateOf(false) }
+    var logins by remember { mutableStateOf(false) }
     AlertDialog(
         onClose, title = { Text(tr("Clear browsing data", "Padam data pelayaran")) },
         confirmButton = {
             Button({
                 if (history) Db.clearHistory()
                 if (inputs) { Db.clearInputs(); Tabs.list.forEach { it.usual = null } }
+                if (logins) { Logins.clear(); Tabs.list.forEach { it.signIn = null } }
                 if (cookies) { Settings.update { copy(signedIn = emptySet(), trusted = emptySet(), unnamed = emptySet()) }; CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }
                 if (cache) {
                     (Tabs.list.firstNotNullOfOrNull { it.view } ?: android.webkit.WebView(context)).clearCache(true)
                     Db.io.execute { File(context.cacheDir, "images").listFiles()?.forEach { it.delete() } }
                 }
                 onClose()
-            }, enabled = history || inputs || cookies || cache) { Text(tr("Clear", "Padam")) }
+            }, enabled = history || inputs || logins || cookies || cache) { Text(tr("Clear", "Padam")) }
         },
         dismissButton = { TextButton(onClose) { Text(tr("Cancel", "Batal")) } },
         text = {
@@ -431,6 +437,7 @@ private fun ClearDialog(onClose: () -> Unit) {
                     Row(Modifier.fillMaxWidth().clickable { set(!on) }, verticalAlignment = Alignment.CenterVertically) { Checkbox(on, set); Text(text) }
                 row(tr("History", "Sejarah"), history) { history = it }
                 row(tr("What I usually type", "Teks yang selalu ditaip"), inputs) { inputs = it }
+                row(tr("Saved passwords", "Kata laluan disimpan"), logins) { logins = it }
                 row(tr("Cookies and site data (signs you out)", "Kuki dan data laman (akan log keluar)"), cookies) { cookies = it }
                 row(tr("Cached pictures and files", "Gambar dan fail cache"), cache) { cache = it }
             }
@@ -444,7 +451,7 @@ internal fun Card(content: @Composable ColumnScope.() -> Unit) =
 
 /** A site with something of its own allowed, and a cross to take that back. */
 @Composable
-private fun Host(text: String, undo: String, onUndo: () -> Unit) = Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun Host(text: String, undo: String, onUndo: () -> Unit) = Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
     Action(Icons.Close, undo, onClick = onUndo)
 }
@@ -477,7 +484,7 @@ fun <T> Choice(title: String, options: List<T>, value: T, label: (T) -> String, 
 }
 
 @Composable
-private fun Link(title: String, about: String, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun Link(title: String, about: String, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f)) {
         Text(title)
         Text(about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -2,6 +2,7 @@
 
 package app.nazowser.ui
 
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -64,6 +65,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -82,6 +84,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -178,7 +181,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageArea(tab, p)
                 if (tab.home) Home(p, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onOpen = tab::load)
-                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(tab); UsualRow(tab) }
+                if (top == tab) Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(tab); UsualRow(tab); SignInRow(tab); KeepQuestion(tab) }
             }
             Column(Modifier.ridesKeyboard()) {
                 if (top == tab) TwiceList(tab)
@@ -189,7 +192,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         if (top != tab) WindowLayer(top, p) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 PageArea(top, p)
-                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(top); UsualRow(top) }
+                Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(top); UsualRow(top); SignInRow(top); KeepQuestion(top) }
             }
             Column(Modifier.ridesKeyboard()) { TwiceList(top) }
         }
@@ -576,6 +579,9 @@ private fun LoginDialog(host: String, answer: (Pair<String, String>?) -> Unit) {
         { answer(null) }, title = { Text(tr("Sign in", "Log masuk")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // A dialog is a window of its own, with its own say about autofill.
+                val root = LocalView.current.rootView
+                SideEffect { if (Settings.now.logins) root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS }
                 Text(tr("$host asks for a name and password.", "$host minta nama dan kata laluan."))
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(tr("User name", "Nama pengguna")) }, singleLine = true, keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false))
                 OutlinedTextField(word, { word = it }, Modifier.fillMaxWidth(), label = { Text(tr("Password", "Kata laluan")) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))

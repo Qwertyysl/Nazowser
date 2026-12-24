@@ -48,14 +48,16 @@ class Twice(private val tab: Tab) {
         /** Pages that list items by their address offer the search by themselves. */
         fun likely(url: String) = url.startsWith("http") && ITEMS.containsMatchIn(Uri.decode(url.substringAfter("://").substringAfter('/', "")))
 
+        // Counts of the stock list what was scanned too.
+        private const val STOCK = "st(?:oc)?k[^a-z0-9]{0,3}(?:takes?|taking|counts?)(?![a-z])"
         // Pages of a receiving note list what was scanned; those of the record it belongs to have the same address, but nothing to look for.
         private const val NOTE = "receiv(?:ing|ed)?[^a-z0-9]{0,3}notes?(?![a-z])"
         private const val RECORD = "receiv(?:ing|ed)?[^a-z0-9]{0,3}records?(?![a-z])"
-        private val NAMES = Regex(NOTE) to Regex(RECORD)
-        private val SHORT = Regex("$NOTE|(?<![a-z])grn(?![a-z])") to Regex("$RECORD|(?<![a-z])grr(?![a-z])")
+        private val NAMES = Regex("$NOTE|$STOCK") to Regex(RECORD)
+        private val SHORT = Regex("$NOTE|$STOCK|(?<![a-z])grn(?![a-z])") to Regex("$RECORD|(?<![a-z])grr(?![a-z])")
 
         /**
-         * Whether to offer the search on a page. A note often has the number of its record on it, so
+         * Whether to offer the search on a page: a receiving note or a stock take, not a record. A note often has the number of its record on it, so
          * each place is asked by itself, the surest first, and one that names both tells nothing.
          * `said`: what [ask] brought, or null while it is not there.
          */
@@ -81,7 +83,7 @@ class Twice(private val tab: Tab) {
             tab.view?.evaluateJavascript(
                 """(() => ({ h: [ ...document.querySelectorAll('h1,h2,h3,h4,h5,legend,caption') ].filter(e => e.getClientRects().length).slice(0, 6).map(e => e.innerText.slice(0, 120)),
                     s: (document.body?.innerText ?? '').slice(0, 300), r: document.referrer }))()""",
-            ) { if (tab.url == url) tab.said = said(it) }
+            ) { if (tab.url.substringBefore('#') == url.substringBefore('#')) tab.said = said(it) }
         }
 
         fun said(json: String?): Said {

@@ -3,7 +3,6 @@ package app.nazowser.web
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
-import android.content.MutableContextWrapper
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -78,7 +77,7 @@ object Tabs {
         // Scripts are fixed when a page view is made, so settings that change
         // them need new ones.
         scope.launch {
-            Settings.flow.map { p -> listOf(p.blocking, p.allowed, p.skipCategories.isEmpty(), p.background, p.hardwareVideo, p.saver, p.darkPages, p.smartKeyboard, p.usual) }
+            Settings.flow.map { p -> listOf(p.blocking, p.allowed, p.skipCategories.isEmpty(), p.background, p.hardwareVideo, p.saver, p.darkPages, p.smartKeyboard, p.usual, p.logins) }
                 .distinctUntilChanged().drop(1).collect {
                     list.filter { it != current && it.media?.playing != true }.forEach(::sleep)
                     current.view?.refresh()
@@ -200,7 +199,7 @@ object Tabs {
     fun wake(tab: Tab, restore: Boolean = true): NazoWebView {
         tab.view?.let { return it }
         workers
-        val view = NazoWebView(MutableContextWrapper(activity ?: app), tab)
+        val view = NazoWebView(Around(activity ?: app), tab)
         tab.view = view
         val state = tab.saved
         tab.saved = null
