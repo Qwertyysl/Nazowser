@@ -2,6 +2,11 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.3
+
+- Find duplicates is offered on the items of a Goods Receiving Note, and no longer on those of a Goods Receiving Record
+- Updates shows what changed in the new version and in the one you have, without the older ones
+
 ## 0.2.2
 
 - The calculator has a taller top with a grip to move it by

@@ -45,7 +45,7 @@ fun TwiceButton(tab: Tab) {
     if (tab.home || tab.twice != null) return
     var hidden by rememberSaveable(tab.id) { mutableStateOf("") }
     val page = tab.url.substringBefore('?')
-    if (!tab.loading && page != hidden && tab.usual?.shown.isNullOrEmpty() && Twice.likely(tab.url)) Surface(Modifier.padding(12.dp), CircleShape, MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
+    if (!tab.loading && page != hidden && tab.usual?.shown.isNullOrEmpty() && Twice.offered(tab.url, tab.title, tab.said)) Surface(Modifier.padding(12.dp), CircleShape, MaterialTheme.colorScheme.primaryContainer, shadowElevation = 4.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clickable { Twice.open(tab) }.heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Icon(Icons.Twice, null, Modifier.size(20.dp))

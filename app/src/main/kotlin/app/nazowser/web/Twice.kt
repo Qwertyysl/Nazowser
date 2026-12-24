@@ -48,6 +48,48 @@ class Twice(private val tab: Tab) {
         /** Pages that list items by their address offer the search by themselves. */
         fun likely(url: String) = url.startsWith("http") && ITEMS.containsMatchIn(Uri.decode(url.substringAfter("://").substringAfter('/', "")))
 
+        // Pages of a receiving note list what was scanned; those of the record it belongs to have the same address, but nothing to look for.
+        private const val NOTE = "receiv(?:ing|ed)?[^a-z0-9]{0,3}notes?(?![a-z])"
+        private const val RECORD = "receiv(?:ing|ed)?[^a-z0-9]{0,3}records?(?![a-z])"
+        private val NAMES = Regex(NOTE) to Regex(RECORD)
+        private val SHORT = Regex("$NOTE|(?<![a-z])grn(?![a-z])") to Regex("$RECORD|(?<![a-z])grr(?![a-z])")
+
+        /**
+         * Whether to offer the search on a page. A note often has the number of its record on it, so
+         * each place is asked by itself, the surest first, and one that names both tells nothing.
+         * `said`: what [ask] brought, or null while it is not there.
+         */
+        fun offered(url: String, title: String, said: Said?): Boolean {
+            if (!likely(url)) return false
+            val u = runCatching { Uri.decode(url) }.getOrDefault(url).substringAfter("://").substringAfter('/', "")
+            fun of(text: String, by: Pair<Regex, Regex> = SHORT): Boolean? {
+                val t = text.lowercase()
+                val note = by.first.containsMatchIn(t)
+                return if (note == by.second.containsMatchIn(t)) null else note
+            }
+            (of(u.substringBefore('?')) ?: of(u.substringAfter('?', "")) ?: of(title))?.let { return it }
+            // Not known yet; a button that goes away again would be worse than one that comes a moment later.
+            if (said == null) return false
+            return said.headings.firstNotNullOfOrNull { of(it) } ?: of(said.start, NAMES) ?: of(runCatching { Uri.decode(said.from) }.getOrDefault("").substringAfter("://").substringAfter('/', "")) ?: true
+        }
+
+        /** What a page tells of itself: its headings, how its text starts, and the page that led to it. */
+        class Said(val headings: List<String>, val start: String, val from: String)
+
+        fun ask(tab: Tab, url: String) {
+            if (!likely(url)) return
+            tab.view?.evaluateJavascript(
+                """(() => ({ h: [ ...document.querySelectorAll('h1,h2,h3,h4,h5,legend,caption') ].filter(e => e.getClientRects().length).slice(0, 6).map(e => e.innerText.slice(0, 120)),
+                    s: (document.body?.innerText ?? '').slice(0, 300), r: document.referrer }))()""",
+            ) { if (tab.url == url) tab.said = said(it) }
+        }
+
+        fun said(json: String?): Said {
+            val o = runCatching { JSONObject(json.orEmpty()) }.getOrNull() ?: return Said(emptyList(), "", "")
+            val h = o.optJSONArray("h")
+            return Said(List(h?.length() ?: 0) { h!!.optString(it) }, o.optString("s"), o.optString("r"))
+        }
+
         fun parse(json: String): Found {
             val o = runCatching { JSONObject(json) }.getOrNull() ?: return Found(0, "", emptyList(), emptyList())
             val columns = o.getJSONArray("columns")

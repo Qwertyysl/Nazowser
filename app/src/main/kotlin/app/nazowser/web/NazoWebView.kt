@@ -443,6 +443,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.url = url
         tab.page = url
         tab.twice = null
+        tab.said = null
         tab.loading = true
         tab.error = null
         tab.offline = false
@@ -477,6 +478,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         Tabs.save()
         tab.view?.lateScripts()
         Unnamed.look(tab, view)
+        Twice.ask(tab, tab.url)
         // Servers that fail often answer with nothing at all. Say so.
         if (url.startsWith("http")) view.evaluateJavascript("(() => { const b = document.body; return !document.scripts.length && (!b || !b.childElementCount && !b.textContent.trim()); })()") {
             if (it == "true" && tab.error == null && !tab.loading && tab.url == url) {

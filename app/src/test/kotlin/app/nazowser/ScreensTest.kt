@@ -108,12 +108,18 @@ class ScreensTest {
         val notes = "## What is new\n- **Pull** a page down to load it again\n- A field you tap moves to the middle of the screen"
         val next = Updates.Release("9.0.0", notes, "2026-12-24", "", 13_000_000, "")
         val own = Updates.Release(BuildConfig.VERSION_NAME, "- First", "2026-12-20", "", 13_000_000, "")
-        Updates.now.value = Updates.Now(releases = listOf(own), checked = System.currentTimeMillis())
+        val old = Updates.Release("0.0.9", "- Long ago", "2026-01-01", "", 13_000_000, "")
+        val between = Updates.Release("8.0.0", "- Passed over", "2026-12-22", "", 13_000_000, "")
+        Updates.now.value = Updates.Now(releases = listOf(own, old), checked = System.currentTimeMillis())
         menu("Settings")
         ui.onNodeWithText("Updates").performScrollTo().performClick()
         ui.onNodeWithText("This is the newest version").assertExists()
+        ui.onNodeWithText("First").assertExists()
+        ui.onNodeWithText("0.0.9").assertDoesNotExist()
         shot("updates-none")
-        Updates.now.value = Updates.Now(releases = listOf(next, own), checked = 1)
+        Updates.now.value = Updates.Now(releases = listOf(next, between, own, old), checked = 1)
+        ui.onNodeWithText("9.0.0").assertExists(); ui.onNodeWithText("First").assertExists()
+        for (gone in listOf("8.0.0", "Passed over", "0.0.9", "Long ago")) ui.onNodeWithText(gone).assertDoesNotExist()
         ui.onNodeWithText("Nazowser 9.0.0 is out").assertExists()
         ui.onNodeWithText("Download").assertExists()
         Updates.now.value = Updates.now.value.copy(state = Updates.State.LOADING, done = 5_200_000, speed = 2_400_000)
@@ -148,9 +154,24 @@ class ScreensTest {
     @Test fun twice() {
         for (u in listOf("s.php?a=view_item&id=3", "s.php?a=View%20Items", "stock/viewItem.php", "view-all-items", "x/item_view")) assertTrue(u, app.nazowser.web.Twice.likely("https://x.example/$u"))
         for (u in listOf("review", "s.php?a=open", "view?q=1", "items", "preview_itemised")) assertTrue(u, !app.nazowser.web.Twice.likely("https://viewitem.example/$u"))
+        fun offered(url: String, title: String = "", vararg headings: String, start: String = "", from: String = "") =
+            app.nazowser.web.Twice.offered("https://x.example/$url", title, app.nazowser.web.Twice.Companion.Said(headings.toList(), start, from))
+        val v = "s.php?a=view_items"
+        for (u in listOf("goods_receiving_note.php?a=view_items&grr_id=4", "pda/GoodReceivingNote?a=viewItem", "grn/view_item", "s.php?p=Goods%20Receiving%20Note&a=view_item", "$v&grn_id=3")) assertTrue(u, offered(u))
+        for (u in listOf("goods_receiving_record.php?a=view_items&grn_id=4", "grr.php?a=view_item", "$v&grr_id=3", "pda/good%20receiving%20record/view%20item")) assertTrue(u, !offered(u))
+        assertTrue(offered(v, "Goods Receiving Note") && !offered(v, "Goods Receiving Record"))
+        assertTrue(!offered(v, "ERP", "Items", "GRR00012") && offered(v, "ERP", "GRN00012 (GRR00003)", "Good Receiving Note", from = "https://x.example/grr.php"))
+        assertTrue(!offered(v, start = "Home > Goods Receiving Record > View Items") && offered(v, start = "Home > Goods Receiving Note\nGRR No: 12"))
+        assertTrue(!offered(v, start = "Goods Receiving Note | Goods Receiving Record", from = "https://x.example/goods_receiving_record.php?a=open"))
+        // Nothing tells, or only words that look alike.
+        assertTrue(offered(v) && offered("program_agree.php?a=view_item", "grrr"))
+        assertTrue(!app.nazowser.web.Twice.offered("https://x.example/$v", "", null) && !offered("goods_receiving_note.php?a=open"))
         app.nazowser.web.bare = true
         val tab = Tabs.current
-        ui.runOnUiThread { tab.home = false; tab.url = "https://example.com/stock.php?a=view_item"; tab.painted = true; tab.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), tab) }
+        ui.runOnUiThread { tab.home = false; tab.url = "https://example.com/goods_receiving_record.php?a=view_item"; tab.painted = true }
+        ui.waitForIdle()
+        ui.onNodeWithText("Find duplicates").assertDoesNotExist()
+        ui.runOnUiThread { tab.home = false; tab.url = "https://example.com/goods_receiving_note.php?a=view_item"; tab.painted = true; tab.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), tab) }
         ui.waitForIdle()
         shot("twice-1")
         ui.onNodeWithText("Find duplicates").performClick()

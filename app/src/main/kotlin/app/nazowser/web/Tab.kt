@@ -69,6 +69,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var usual by mutableStateOf<Usual?>(null)
     /** What was found more than once in the list on the page. */
     var twice by mutableStateOf<Twice?>(null)
+    /** Asked of pages that list items, once they are loaded. */
+    var said by mutableStateOf<Twice.Companion.Said?>(null)
     var saved: Bundle? = null
 
     /** Same as [url], readable from WebView's background threads. */

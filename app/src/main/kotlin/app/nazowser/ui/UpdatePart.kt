@@ -76,7 +76,8 @@ fun UpdatePart(p: Prefs) {
         if (now.state == State.READY) Hint(tr("Android closes the app for a moment to put the new version in. Your tabs come back when you open it again.", "Android tutup app sekejap untuk masukkan versi baharu. Tab kau kembali bila app dibuka semula."))
         Toggle(tr("Look once a day", "Semak sekali sehari"), tr("Asks GitHub, where the app is published", "Bertanya kepada GitHub, tempat app diterbitkan"), p.updates) { Settings.update { copy(updates = it) } }
     }
-    now.releases.forEach { r ->
+    // What is new, and what is new in the one in use; nobody needs the ones before.
+    now.releases.filter { it == newer || it.version == BuildConfig.VERSION_NAME }.forEach { r ->
         Card {
             Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.version, Modifier.weight(1f), style = type.titleMedium)
