@@ -452,6 +452,7 @@ private class Client(private val tab: Tab) : WebViewClient() {
         tab.media = null
         tab.usual = null
         tab.signIn = null
+        tab.signingIn = ""
         tab.view?.bridge?.forget()
         tab.resetCount()
     }
