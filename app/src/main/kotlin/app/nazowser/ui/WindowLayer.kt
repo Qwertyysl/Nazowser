@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +53,7 @@ import kotlinx.coroutines.delay
 
 /** A window a page opened, over that page. In the same Android window, so scanners, the keyboard and the calculator work in it. */
 @Composable
-fun WindowLayer(tab: Tab, p: Prefs, page: @Composable ColumnScope.() -> Unit) = key(tab) {
+fun WindowLayer(tab: Tab, p: Prefs, tint: Color?, page: @Composable ColumnScope.() -> Unit) = key(tab) {
     val c = MaterialTheme.colorScheme
     val grown = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -65,7 +66,7 @@ fun WindowLayer(tab: Tab, p: Prefs, page: @Composable ColumnScope.() -> Unit) = 
             Modifier.fillMaxSize().graphicsLayer { scaleX = .92f + .08f * grown.value; scaleY = scaleX }, RoundedCornerShape(24.dp), c.surface, shadowElevation = 12.dp,
         ) {
             Column {
-                Row(Modifier.fillMaxWidth().height(48.dp).background(c.surfaceContainerHigh).loading(p.loading, tab.loading, tab.progress), verticalAlignment = Alignment.CenterVertically) {
+                Painted(tint) { val c = MaterialTheme.colorScheme; Row(Modifier.fillMaxWidth().height(48.dp).background(c.surface).loading(p.loading, tab.loading, tab.progress), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(start = 18.dp)) {
                         // The address is always there: a window must not pass for another site's.
                         val host = hostOf(tab.url).ifEmpty { hostOf(tab.opener?.url.orEmpty()) }
@@ -77,7 +78,7 @@ fun WindowLayer(tab: Tab, p: Prefs, page: @Composable ColumnScope.() -> Unit) = 
                     }
                     Action(Icons.Expand, tr("Make it a tab", "Jadikan tab")) { tab.floating = false; Tabs.sync() }
                     Action(Icons.Close, tr("Close window", "Tutup tetingkap")) { Tabs.close(tab, undo = false) }
-                }
+                } }
                 page()
             }
         }

@@ -104,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.nazowser.core.Bars
 import app.nazowser.core.Db
 import app.nazowser.core.Dial
 import app.nazowser.core.Net
@@ -122,6 +123,7 @@ import app.nazowser.web.Prompts
 import app.nazowser.web.Pull
 import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
+import app.nazowser.web.Tint
 import app.nazowser.web.Twice
 import app.nazowser.web.hostOf
 import kotlinx.coroutines.Dispatchers
@@ -135,6 +137,7 @@ enum class Screen { PAGE, TABS, DOWNLOADS, SETTINGS, DNS, BOOKMARKS, HISTORY, ST
 fun Browser(p: Prefs, screen: Screen, go: (Screen) -> Unit) {
     val back = { go(if (screen == Screen.DNS || screen == Screen.STATS && SettingsPart.open != null) Screen.SETTINGS else Screen.PAGE) }
     BackHandler(screen != Screen.PAGE, back)
+    Clock(p, screen)
     AnimatedContent(screen, transitionSpec = { (fadeIn() + slideInVertically { it / 24 }) togetherWith fadeOut() }, label = "screen") { s ->
         when (s) {
             Screen.PAGE -> Page(p, go)
@@ -148,6 +151,13 @@ fun Browser(p: Prefs, screen: Screen, go: (Screen) -> Unit) {
     }
     Questions()
 }
+
+/** Apart, so that only this is done again when a page brings another colour. */
+@Composable
+private fun Clock(p: Prefs, screen: Screen) = ClockColour(if (screen == Screen.PAGE) Tabs.front.last().tint(p) else null)
+
+/** What the page asks for, when the bars are to follow it. */
+private fun Tab.tint(p: Prefs) = if (p.bars == Bars.PAGE && !home) tint?.of(url) else null
 
 @Composable
 private fun Page(p: Prefs, go: (Screen) -> Unit) {
@@ -170,13 +180,19 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
         }
     }
 
+    if (p.bars == Bars.PAGE) LaunchedEffect(top, top.url, top.title, top.loading, top.painted) { Tint.ask(top) }
+    val tint = tab.tint(p)
     val bar = @Composable {
+        Painted(tint) { Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
         if (finding) FindBar(tab) { finding = false; tab.view?.clearMatches() }
         else AddressBar(tab, p, onEdit = { editing = true }, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onTabs = { go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
+        } }
     }
+    val strip = @Composable { Painted(tint) { Strip() } }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Box(Modifier.fillMaxSize()) { Edges(tint) }
         Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).aboveKeyboard()) {
-            if (p.tabStrip == TabStrip.TOP) Strip()
+            if (p.tabStrip == TabStrip.TOP) strip()
             if (!p.barAtBottom) bar()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (!tab.home) PageArea(tab, p)
@@ -186,17 +202,17 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             Column(Modifier.ridesKeyboard()) {
                 if (top == tab) TwiceList(tab)
                 if (p.barAtBottom) bar()
-                if (p.tabStrip == TabStrip.BOTTOM) Strip()
+                if (p.tabStrip == TabStrip.BOTTOM) strip()
             }
         }
-        if (top != tab) WindowLayer(top, p) {
+        if (top != tab) WindowLayer(top, p, top.tint(p)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 PageArea(top, p)
                 Column(Modifier.align(Alignment.BottomCenter).ridesKeyboard()) { Notices(); TwiceButton(top); UsualRow(top); SignInRow(top); KeepQuestion(top) }
             }
             Column(Modifier.ridesKeyboard()) { TwiceList(top) }
         }
-        if (editing) Edit(tab, p) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
+        if (editing) Edit(tab, p, tint) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
         top.fullscreen?.let { v ->
             AndroidView({ c -> FrameLayout(c).apply { setBackgroundColor(android.graphics.Color.BLACK); (v.parent as? ViewGroup)?.removeView(v); addView(v) } }, Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
         }
@@ -340,7 +356,7 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onStats: (Boolean
 private val barText = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
 
 @Composable
-private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
+private fun Edit(tab: Tab, p: Prefs, tint: Color?, done: (String?) -> Unit) {
     val start = if (tab.home) "" else tab.url
     var text by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
     var found by remember { mutableStateOf<List<Page>>(emptyList()) }
@@ -352,10 +368,11 @@ private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
         found = if (text.text == start) emptyList() else withContext(Dispatchers.IO) { Db.suggest(text.text.trim()) }
     }
     Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) { Edges(tint) }
         Column(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard)).then(if (p.barAtBottom) Modifier.ridesKeyboard() else Modifier), verticalArrangement = if (p.barAtBottom) Arrangement.Bottom else Arrangement.Top) {
             val field = @Composable {
                 TextField(
-                    text, { text = it }, Modifier.fillMaxWidth().padding(12.dp, 8.dp).focusRequester(focus), shape = CircleShape, singleLine = true,
+                    text, { text = it }, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp, 8.dp).focusRequester(focus), shape = CircleShape, singleLine = true,
                     placeholder = { Text(tr("Search or enter address", "Cari atau taip alamat")) }, leadingIcon = { Action(Icons.Back, tr("Cancel", "Batal")) { done(null) } },
                     trailingIcon = { if (text.text.isNotEmpty()) Action(Icons.Close, tr("Clear", "Kosongkan")) { text = TextFieldValue() } },
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -363,7 +380,7 @@ private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
                     colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 )
             }
-            if (!p.barAtBottom) field()
+            if (!p.barAtBottom) Painted(tint, field)
             LazyColumn(Modifier.weight(1f, fill = false), reverseLayout = p.barAtBottom) {
                 if (text.text.isNotBlank() && text.text != start) item {
                     Row(Modifier.fillMaxWidth().clickable { done(text.text) }.padding(20.dp, 14.dp)) {
@@ -373,7 +390,7 @@ private fun Edit(tab: Tab, p: Prefs, done: (String?) -> Unit) {
                 }
                 items(found, key = { it.url }) { PageRow(it, null, onOpen = done) }
             }
-            if (p.barAtBottom) field()
+            if (p.barAtBottom) Painted(tint, field)
         }
     }
 }
@@ -527,11 +544,11 @@ private fun UsualRow(tab: Tab) {
     val c = MaterialTheme.colorScheme
     LazyRow(Modifier.fillMaxWidth().padding(end = 64.dp), contentPadding = PaddingValues(8.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(shown, key = { it }) { value ->
-            Surface(Modifier.animateItem(), CircleShape, c.primaryContainer, shadowElevation = 3.dp) {
+            Surface(Modifier.animateItem(), CircleShape, c.primary, shadowElevation = 3.dp) {
                 Text(
                     value, Modifier.combinedClickable(onClickLabel = tr("Fill in", "Isi"), onLongClickLabel = tr("Remove suggestion", "Buang cadangan"), onLongClick = { usual.forget(value) }) { usual.pick(value) }
                         .heightIn(min = 36.dp).widthIn(min = 52.dp, max = 240.dp).padding(16.dp, 8.dp),
-                    color = c.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall,
+                    color = c.onPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall,
                 )
             }
         }

@@ -45,6 +45,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        // The bars go on behind the phone's buttons, in a colour these can be seen on.
+        window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
         Tabs.attach(this)
         val fresh = Tabs.fresh

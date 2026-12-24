@@ -209,7 +209,7 @@ fun SignInRow(tab: Tab) {
     val c = MaterialTheme.colorScheme
     LazyRow(Modifier.fillMaxWidth().padding(end = 64.dp), contentPadding = PaddingValues(8.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(s.logins, key = { it.user }) { l ->
-            Surface({ s.pick(l) }, Modifier, shape = CircleShape, color = c.primaryContainer, contentColor = c.onPrimaryContainer, shadowElevation = 3.dp) {
+            Surface({ s.pick(l) }, Modifier, shape = CircleShape, color = c.primary, contentColor = c.onPrimary, shadowElevation = 3.dp) {
                 Row(Modifier.heightIn(min = 40.dp).widthIn(max = 260.dp).padding(14.dp, 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Icon(Icons.Lock, tr("Fill in the password of", "Isi kata laluan"), Modifier.size(16.dp))
                     Text(l.user.ifEmpty { tr("Saved password", "Kata laluan disimpan") }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)

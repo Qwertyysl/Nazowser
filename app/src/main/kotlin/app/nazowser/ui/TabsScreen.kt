@@ -58,6 +58,7 @@ fun TabsScreen(onBack: () -> Unit) {
     var asking by remember { mutableStateOf(false) }
     if (asking) AskDialog(tr("${Tabs.list.size} tabs will be closed.", "${Tabs.list.size} tab akan ditutup."), tr("Close all tabs?", "Tutup semua tab?"), tr("Close", "Tutup"), tr("Cancel", "Batal")) { yes -> asking = false; if (yes) { Tabs.closeAll(); onBack() } }
     Scaffold(
+        bottomBar = { Foot() },
         topBar = {
             Bar(count(Tabs.list.size, "tab", "tab"), onBack) {
                 Action(Icons.Delete, tr("Close all", "Tutup semua")) { asking = true }
@@ -114,7 +115,7 @@ fun Strip() {
     val at = Tabs.list.indexOf(Tabs.current)
     LaunchedEffect(at, Tabs.list.size) { if (at >= 0) state.animateScrollToItem(at) }
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(c.surface).height(36.dp), verticalAlignment = Alignment.CenterVertically) {
         LazyRow(Modifier.weight(1f), state, PaddingValues(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             items(Tabs.list, key = { it.id }) { t ->
                 val here = t == Tabs.current

@@ -6,6 +6,7 @@ The first heading is the version of the app. Every APK gets a new one.
 
 - Passwords: after you sign in to a site, Nazowser offers to keep the password, and one tap fills it in the next time. They stay encrypted in the app, never in an account or a backup. See, add, change and delete them in Settings, Passwords, behind your screen lock
 - Find duplicates is offered on the items of a Stock Take too
+- The whole app takes on the theme colour: the address bar, the top of every screen, cards, buttons, notes and the number pad switch. Settings, Look has three ways for the bars: Soft, Full, or the colour the page asks for
 - User names of sign-in forms are no longer learnt as text you usually type
 
 ## 0.2.3

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class Saver(val imageWidth: Int, val videoHeight: Int) { OFF(0, 0), BALANCED(1080, 720), MAX(480, 480) }
 enum class Theme { SYSTEM, LIGHT, DARK, BLACK }
+/** What the bars are painted with: the theme colour softened, the theme colour itself, or the page's own. */
+enum class Bars { SOFT, FULL, PAGE }
 enum class TabStrip { TOP, BOTTOM, HIDDEN }
 /** How a loading page shows in its address. */
 enum class Loading { FADE, SHINE, FRAME, AURORA, LINE }
@@ -50,6 +52,7 @@ data class Prefs(
     val wifiOnly: Boolean = false,
     val search: Search = Search.GOOGLE,
     val theme: Theme = Theme.SYSTEM,
+    val bars: Bars = Bars.SOFT,
     val dynamicColor: Boolean = true,
     val accent: Int = 0,
     val darkPages: Boolean = false,
@@ -102,6 +105,7 @@ object Settings {
             wifiOnly = store.getBoolean("wifiOnly", d.wifiOnly),
             search = enum("search", d.search),
             theme = enum("theme", d.theme),
+            bars = enum("bars", d.bars),
             dynamicColor = store.getBoolean("dynamicColor", d.dynamicColor),
             accent = store.getInt("accent", d.accent),
             darkPages = store.getBoolean("darkPages", d.darkPages),
@@ -150,6 +154,7 @@ object Settings {
             putBoolean("wifiOnly", p.wifiOnly)
             putString("search", p.search.name)
             putString("theme", p.theme.name)
+            putString("bars", p.bars.name)
             putBoolean("dynamicColor", p.dynamicColor)
             putInt("accent", p.accent)
             putBoolean("darkPages", p.darkPages)

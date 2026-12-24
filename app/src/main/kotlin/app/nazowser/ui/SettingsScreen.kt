@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.webkit.WebViewCompat
 import app.nazowser.BuildConfig
 import app.nazowser.core.Db
+import app.nazowser.core.Bars
 import app.nazowser.core.DialSize
 import app.nazowser.core.Language
 import app.nazowser.core.Logins
@@ -137,7 +138,7 @@ fun SettingsScreen(p: Prefs, onBack: () -> Unit, go: (Screen) -> Unit) {
     val part = SettingsPart.open
     val up = { if (part != null) SettingsPart.open = null else onBack() }
     BackHandler(part != null, up)
-    Scaffold(topBar = { Bar(part?.title ?: tr("Settings", "Tetapan"), up) }) { inner ->
+    Scaffold(bottomBar = { Foot() }, topBar = { Bar(part?.title ?: tr("Settings", "Tetapan"), up) }) { inner ->
         AnimatedContent(part, Modifier.padding(inner), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "part") { at ->
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 0.dp, 16.dp, 24.dp), Arrangement.spacedBy(12.dp)) {
                 when (at) {
@@ -204,6 +205,8 @@ private fun Look(p: Prefs) {
                 }
             }
         }
+        Choice(tr("Colour of the bars", "Warna bar"), Bars.entries, p.bars, { when (it) { Bars.SOFT -> tr("Soft", "Lembut"); Bars.FULL -> tr("Full", "Penuh"); Bars.PAGE -> tr("From the page", "Ikut laman") } }) { Settings.update { copy(bars = it) } }
+        if (p.bars == Bars.PAGE) Hint(tr("The colour a site asks for, where it has one; otherwise Soft", "Warna yang laman itu minta, kalau ada; kalau tak, Lembut"))
     }
     Card { Choice(tr("Dial size on the home page", "Saiz dail di laman utama"), DialSize.entries, p.dialSize, { when (it) { DialSize.MEDIUM -> tr("Medium", "Sederhana"); DialSize.LARGE -> tr("Large", "Besar"); DialSize.HUGE -> tr("Huge", "Sangat besar") } }) { Settings.update { copy(dialSize = it) } } }
     Card { Toggle(tr("Darken web pages", "Gelapkan laman web"), tr("For sites without a dark theme of their own, when the theme is dark", "Untuk laman tanpa tema gelap sendiri, bila tema gelap"), p.darkPages) { Settings.update { copy(darkPages = it) } } }

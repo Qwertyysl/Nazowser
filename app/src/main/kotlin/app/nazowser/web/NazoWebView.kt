@@ -39,6 +39,7 @@ import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.compose.ui.graphics.toArgb
 import app.nazowser.App
 import app.nazowser.BuildConfig
 import app.nazowser.core.Db
@@ -240,7 +241,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         val config = JSONObject()
             .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
             .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
-            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("logins", p.logins).put("malay", p.language == app.nazowser.core.Language.MALAY).put("late", !scriptsSupported)
+            .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("logins", p.logins).put("accent", "#%06x".format(app.nazowser.ui.seed(p, App.it).toArgb() and 0xffffff)).put("malay", p.language == app.nazowser.core.Language.MALAY).put("late", !scriptsSupported)
         return App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
     }
 
@@ -254,6 +255,13 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
             if (!e || !/^(INPUT|TEXTAREA)$/.test(e.tagName) || e.readOnly || e.disabled) return false;
             e.select(); return d.execCommand('insertText', false, ${JSONObject.quote(text)}); })()""",
     ) { done(it == "true") }
+
+    /** Another theme: the next page gets its colour. This one stays, there may be a form in it. */
+    fun recolour() {
+        fixed.forEach { it.remove() }
+        fixed.clear()
+        installScripts(tab.url)
+    }
 
     /** Settings changed: replace the scripts and load the page again. */
     fun refresh() {
@@ -459,7 +467,10 @@ private class Client(private val tab: Tab) : WebViewClient() {
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         if (failed(view, url)) return
-        if (url.substringBefore('#') != tab.url.substringBefore('#')) tab.twice?.close()
+        val other = url.substringBefore('#') != tab.url.substringBefore('#')
+        if (other) tab.twice?.close()
+        // The page put another in its own place, without loading it. What that is about shows a moment later.
+        if (url != tab.url && !tab.loading) { if (other) tab.said = null; view.postDelayed({ if (tab.url == url && !tab.loading) Twice.ask(tab, url) }, 700) }
         tab.url = url
         tab.page = url
         tab.canBack = view.canGoBack()

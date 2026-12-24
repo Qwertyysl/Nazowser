@@ -77,6 +77,8 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     var twice by mutableStateOf<Twice?>(null)
     /** Asked of pages that list items, once they are loaded. */
     var said by mutableStateOf<Twice.Companion.Said?>(null)
+    /** The colour the page wants around it. */
+    var tint by mutableStateOf<Tint?>(null)
     var saved: Bundle? = null
 
     /** Same as [url], readable from WebView's background threads. */

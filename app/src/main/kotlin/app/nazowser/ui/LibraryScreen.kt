@@ -43,7 +43,7 @@ fun LibraryScreen(start: Int, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val bookmarks by Db.bookmarks.collectAsState()
     LaunchedEffect(search) { history = withContext(Dispatchers.IO) { Db.history(search) } }
     val list = if (tab == 1) history else bookmarks.filter { search.isBlank() || it.title.contains(search, true) || it.url.contains(search, true) }
-    Scaffold(topBar = { Bar(tr("Library", "Pustaka"), onBack) }) { inner ->
+    Scaffold(bottomBar = { Foot() }, topBar = { Bar(tr("Library", "Pustaka"), onBack) }) { inner ->
         Column(Modifier.padding(inner)) {
             PrimaryTabRow(tab) {
                 Tab(tab == 0, { tab = 0 }, text = { Text(tr("Bookmarks", "Penanda")) })

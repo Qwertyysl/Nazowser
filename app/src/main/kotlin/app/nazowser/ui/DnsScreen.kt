@@ -113,7 +113,7 @@ fun DnsScreen(p: Prefs, onBack: () -> Unit) {
     // Worth recommending only once it has answered a few times.
     val best = sorted.firstOrNull()?.takeIf { s -> samples[s.id]?.let { !it.dead && it.last.count { ms -> ms >= 0 } >= 3 } == true }
 
-    Scaffold(topBar = { Bar("DNS", onBack) { Action(Icons.Add, tr("Add your own DNS", "Tambah DNS sendiri")) { adding = true } } }) { inner ->
+    Scaffold(bottomBar = { Foot() }, topBar = { Bar("DNS", onBack) { Action(Icons.Add, tr("Add your own DNS", "Tambah DNS sendiri")) { adding = true } } }) { inner ->
         LazyColumn(Modifier.padding(inner).fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 48.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!Net.dnsSupported) item { Note(tr("This phone's WebView is too old for a DNS of your own. Update Android System WebView.", "WebView telefon ini terlalu lama untuk DNS sendiri. Kemas kini Android System WebView.")) }
             else if (error != null && p.dns.isNotEmpty()) item { Note(tr("The chosen DNS cannot be reached now. Pages are never opened through another DNS behind your back; pick another server below, or the system's DNS.", "DNS dipilih tak dapat disambung sekarang. Laman tidak akan dibuka guna DNS lain secara senyap; pilih pelayan lain di bawah atau DNS sistem.")) }

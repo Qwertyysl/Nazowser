@@ -101,9 +101,9 @@ fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Bar(title: String, onBack: () -> Unit, back: ImageVector = Icons.Back, actions: @Composable RowScope.() -> Unit = {}) = TopAppBar(
+fun Bar(title: String, onBack: () -> Unit, back: ImageVector = Icons.Back, actions: @Composable RowScope.() -> Unit = {}) = Painted { TopAppBar(
     title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     navigationIcon = { Action(back, tr("Back", "Kembali"), onClick = onBack) },
     actions = actions,
     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-)
+) }

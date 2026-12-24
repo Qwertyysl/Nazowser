@@ -114,13 +114,14 @@ fun DownloadsScreen(onBack: () -> Unit) {
     BackHandler(selected.isNotEmpty()) { selected = emptySet() }
 
     Scaffold(
+        bottomBar = { Foot() },
         topBar = {
             if (selected.isEmpty()) Bar(tr("Downloads", "Muat turun"), onBack) {
                 if (present.any { it.busy }) Action(Icons.Pause, tr("Pause all", "Jeda semua")) { Downloads.pause(present.map { it.id }) }
                 else if (present.any { it.state == State.PAUSED || it.state == State.FAILED }) Action(Icons.Play, tr("Resume all", "Sambung semua")) { Downloads.resume(present.map { it.id }) }
                 Box {
                     Action(Icons.More, tr("More", "Lagi")) { menu = true }
-                    DropdownMenu(menu, { menu = false }) {
+                    Plain { DropdownMenu(menu, { menu = false }) {
                         @Composable
                         fun item(icon: ImageVector, text: String, enabled: Boolean, run: () -> Unit) =
                             DropdownMenuItem({ Text(text) }, { menu = false; run() }, leadingIcon = { Icon(icon, null) }, enabled = enabled)
@@ -132,7 +133,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                             Downloads.resume(present.filter { it.state == State.FAILED }.map { it.id })
                         }
                         item(Icons.Delete, tr("Clear all", "Kosongkan semua"), present.isNotEmpty()) { asking = tr("Clear all ${present.size} downloads?", "Kosongkan semua ${present.size} muat turun?") to present.map { it.id }.toSet() }
-                    }
+                    } }
                 }
             } else Bar(tr("${selected.size} selected", "${selected.size} dipilih"), { selected = emptySet() }, Icons.Close) {
                 Action(Icons.SelectAll, tr("Select all", "Pilih semua")) { selected = if (selected.size == list.size) emptySet() else list.map { it.id }.toSet() }

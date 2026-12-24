@@ -19,6 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import app.nazowser.ui.eco
+import app.nazowser.core.Prefs
+import app.nazowser.core.Bars
 import app.nazowser.core.Loading
 import app.nazowser.ui.LoadingChoices
 import app.nazowser.ui.NazoTheme
@@ -199,6 +204,73 @@ class ScreensTest {
         assertTrue(tab.twice == null)
         ui.onNodeWithContentDescription("Hide").performClick()
         ui.onNodeWithText("Find duplicates").assertDoesNotExist()
+    }
+
+    /** Whatever the colour, all that stands on a bar or a card can be seen. */
+    @Test fun colours() {
+        val pages = listOf(0xFFFFFFFF, 0xFF000000, 0xFFFFEB3B, 0xFFFF5722, 0xFF757575, 0xFF00BCD4, 0xFFCC0000, 0xFF24292F).map { Color(it) }
+        val seeds = app.nazowser.ui.accents.map { it.second } + Color(0xFF000000) + Color(0xFF5D5D66)
+        val bad = ArrayList<String>()
+        for (seed in seeds) for (dark in listOf(false, true)) for (black in setOf(false, dark)) for (bars in Bars.entries) {
+            val paint = app.nazowser.ui.paint(seed, dark, black, bars)
+            fun see(what: String, a: Color, b: Color, least: Float) { val c = app.nazowser.ui.contrast(a, b); if (c < least) bad += "$what ${"%.2f".format(c)} seed=${Integer.toHexString(seed.toArgb())} dark=$dark $bars" }
+            for (page in listOf(null) + pages) with(paint.bar(page)) {
+                see("bar", onSurface, surface, 4.5f); see("field", onSurface, surfaceContainerHigh, 4.5f); see("faded", onSurfaceVariant, surfaceContainerHigh, 4.4f)
+                for (c in listOf(primary, error, outline, eco)) see("sign", c, surfaceContainerHigh, 2.9f)
+            }
+            with(paint.plain) {
+                see("button", onPrimary, primary, 4.5f); see("undo", inversePrimary, inverseSurface, 4.5f); see("snack", inverseOnSurface, inverseSurface, 7f)
+                see("chosen", onSecondaryContainer, secondaryContainer, 4.5f); see("card", onSurfaceVariant, surfaceContainerHighest, 4.5f); see("link", primary, surfaceContainerHigh, 3.9f)
+            }
+        }
+        assertTrue("${bad.size}: " + bad.take(25).joinToString("\n"), bad.isEmpty())
+        assertTrue(app.nazowser.web.Tint.parse("\"#0a1b2c\"") == Color(0xFF0A1B2C) && listOf("\"\"", "null", null, "\"rgba(0, 0, 0, 0.5)\"").all { app.nazowser.web.Tint.parse(it) == null })
+        val t = app.nazowser.web.Tint("shop.example", Color.Red)
+        assertTrue(t.of("https://shop.example/b") == Color.Red && t.of("https://other.example/") == null)
+    }
+
+    @Test fun theme() {
+        app.nazowser.web.bare = true
+        val tab = Tabs.current
+        val page = "https://example.com/goods_receiving_note.php?a=view_item"
+        ui.runOnUiThread {
+            tab.home = false; tab.url = page; tab.painted = true; tab.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), tab)
+            repeat(12) { tab.count("doubleclick.net") }; repeat(8) { tab.lighten(9_000) }; tab.tint = app.nazowser.web.Tint("example.com", Color(0xFFCC0000))
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+        for ((name, look) in listOf<Pair<String, Prefs.() -> Prefs>>(
+            "soft" to { copy(bars = Bars.SOFT) }, "full" to { copy(bars = Bars.FULL) }, "page" to { copy(bars = Bars.PAGE) },
+            "full-orange" to { copy(bars = Bars.FULL, accent = 1, barAtBottom = true) }, "soft-dark" to { copy(theme = Theme.DARK, accent = 4) }, "full-dark" to { copy(bars = Bars.FULL, theme = Theme.DARK) }, "soft-black" to { copy(theme = Theme.BLACK, accent = 6) },
+        )) {
+            Settings.update { Prefs(dynamicColor = false).look() }
+            shot("theme-$name")
+        }
+        // Loading, on a strong colour.
+        ui.runOnUiThread { tab.url = "http://example.com/a"; tab.loading = true; tab.progress = .6f }
+        for (accent in listOf(0, 1)) for (l in Loading.entries) { Settings.update { Prefs(dynamicColor = false, bars = Bars.FULL, accent = accent, loading = l) }; shot("theme-load-$accent-$l") }
+        ui.runOnUiThread { tab.loading = false; tab.url = page }
+
+        // A sign-in is only asked about on its own site.
+        fun asked(at: String): Boolean {
+            tab.keep = null
+            tab.typed = app.nazowser.web.SignIn.Companion.let { app.nazowser.web.SignIn.Typed(Login("https://masuk.kedai.example", "siti", "x1")) }
+            tab.url = at
+            app.nazowser.web.SignIn.heard(tab, tab.view!!, org.json.JSONObject().put("t", "login-in"), android.net.Uri.parse(at), null)
+            return runCatching { ui.waitUntil(1_000) { ui.waitForIdle(); tab.keep != null } }.isSuccess
+        }
+        Logins.seal = TestSeal()
+        assertTrue(asked("https://www.kedai.example/a") && !asked("https://lain.example/"))
+        tab.keep = null; tab.url = page
+        // Back in the app's own colours, whatever the bar has.
+        Settings.update { Prefs(dynamicColor = false, bars = Bars.FULL) }
+        Settings.update { copy(tabStrip = TabStrip.TOP) }
+        ui.onNodeWithContentDescription("12 blocked on this page").performClick()
+        ui.waitForIdle()
+        popup("theme-shield")
+        ui.runOnUiThread { tab.home = true; tab.view = null }
+        shot("theme-home")
+        for (s in listOf("Settings", "Downloads")) { menu(s); shot("theme-$s"); if (s == "Settings") { ui.onNodeWithText("Look").performClick(); shot("theme-look"); ui.onNodeWithContentDescription("Back").performClick(); ui.waitForIdle() }; ui.onNodeWithContentDescription("Back").performClick(); ui.waitForIdle() }
+        Settings.update { Prefs() }
     }
 
     @Test fun settings() {
@@ -434,7 +506,7 @@ class ScreensTest {
         ui.waitForIdle()
         assertTrue(!secure())
         Lock.ask = lock
-        ui.runOnIdle { Tabs.close(page, undo = false) }
+        ui.runOnIdle { Prompts.message.value = null; Tabs.close(page, undo = false) }
 
         Logins.clear()
         assertTrue(kept().all.isEmpty() && kept().never.isEmpty() && !Logins.file.exists() && seal.key == null)

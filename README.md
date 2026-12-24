@@ -16,7 +16,7 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 - **Kata laluan** disimpan bersulit dalam app sahaja: tiada akaun, tiada sandaran, dan autofill telefon tak digunakan. App tanya selepas log masuk, satu tekan untuk isi semula, dan senarainya dibuka dengan kunci skrin.
 - **Kalkulator** terapung di tepi skrin, dengan formula sendiri seperti `untung = jual - kos`; jawapan boleh diisi terus ke laman.
 - **Statistik**: apa dan berapa banyak yang disekat, data gambar dan masa video yang dijimatkan, dengan graf 7, 30 dan 90 hari. Disimpan dalam telefon sahaja.
-- **Material 3**: bar alamat di atas atau bawah, senarai tab padat (jalur tab pilihan), tema, warna, dail besar di laman utama.
+- **Material 3**: bar alamat di atas atau bawah, senarai tab padat (jalur tab pilihan), seluruh app ikut warna tema (bar lembut, penuh atau ikut laman), dail besar di laman utama.
 
 ## Bagaimana ia dibina
 

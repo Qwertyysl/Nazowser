@@ -71,8 +71,7 @@ fun Bubble(open: Boolean, above: Boolean, onClose: () -> Unit, content: @Composa
             }
         }
     }
-    val color = MaterialTheme.colorScheme.surfaceContainerHigh
-    Popup(place, onClose, PopupProperties(focusable = true)) {
+    Plain { val color = MaterialTheme.colorScheme.surfaceContainerHigh; Popup(place, onClose, PopupProperties(focusable = true)) {
         Surface(
             Modifier.graphicsLayer {
                 compositingStrategy = CompositingStrategy.Offscreen
@@ -88,5 +87,5 @@ fun Bubble(open: Boolean, above: Boolean, onClose: () -> Unit, content: @Composa
             }.padding(8.dp, if (above) 12.dp else beak, 8.dp, if (above) beak else 12.dp).widthIn(max = 340.dp),
             RoundedCornerShape(28.dp), color, shadowElevation = 6.dp,
         ) { Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp), content = content) }
-    }
+    } }
 }

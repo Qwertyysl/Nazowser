@@ -96,7 +96,7 @@
         button = document.createElement('button');
         button.tabIndex = -1;
         button.type = 'button';
-        button.style.cssText = 'all:initial;box-sizing:border-box;width:52px;height:36px;border-radius:18px;background:#1b1b1f;color:#fff;font:600 14px sans-serif;text-align:center;box-shadow:0 1px 6px #0006;opacity:.92';
+        button.style.cssText = 'all:initial;box-sizing:border-box;width:52px;height:36px;border-radius:18px;background:' + (config.accent || '#1b1b1f') + ';color:#fff;font:600 14px sans-serif;text-align:center;box-shadow:0 1px 6px #0006;opacity:.92';
         host.attachShadow({ mode: 'closed' }).append(button);
         for (const t of [ 'pointerdown', 'mousedown', 'touchstart', 'touchend', 'click' ]) button.addEventListener(t, swap, { passive: false });
         visualViewport.addEventListener('resize', place);

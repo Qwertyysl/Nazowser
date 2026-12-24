@@ -78,7 +78,7 @@ fun StatsScreen(onBack: () -> Unit) {
         while (true) { report = withContext(Dispatchers.IO) { Stats.report(days) }; delay(3000) }
     }
     val c = MaterialTheme.colorScheme
-    Scaffold(topBar = { Bar(tr("Statistics", "Statistik"), onBack) { Action(Icons.Delete, tr("Clear statistics", "Kosongkan statistik")) { asking = true } } }) { inner ->
+    Scaffold(bottomBar = { Foot() }, topBar = { Bar(tr("Statistics", "Statistik"), onBack) { Action(Icons.Delete, tr("Clear statistics", "Kosongkan statistik")) { asking = true } } }) { inner ->
         val r = report ?: return@Scaffold
         LazyColumn(Modifier.padding(inner).fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {

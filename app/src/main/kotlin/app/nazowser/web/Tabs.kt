@@ -83,6 +83,7 @@ object Tabs {
                     current.view?.refresh()
                 }
         }
+        scope.launch { Settings.flow.map { p -> p.accent to p.dynamicColor }.distinctUntilChanged().drop(1).collect { list.forEach { it.view?.recolour() } } }
     }
 
     private fun add(tab: Tab, at: Int = list.size): Tab { list.add(at.coerceIn(0, list.size), tab); return tab }

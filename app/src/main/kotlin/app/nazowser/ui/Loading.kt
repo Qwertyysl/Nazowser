@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import app.nazowser.core.Loading
@@ -113,6 +114,8 @@ private fun previewAlpha(t: Float) = if (t < .2f) t / .2f else (1 - (t - 2.7f) /
 fun DrawScope.loading(style: Loading, done: Float, time: Float, alpha: Float, primary: Color, warm: Color) {
     // Theme colours are meant for solid areas; washed over grey they turn to mud.
     val main = primary.hue(0f)
+    // A thin line on a dark or coloured bar has to be brighter than an area there.
+    val thin = if (primary.luminance() > .3f) lerp(main, Color.White, .45f) else main
     val round = CornerRadius(size.height / 2)
     val pill = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, round)) }
     val soft = 56.dp.toPx()
@@ -161,8 +164,8 @@ fun DrawScope.loading(style: Loading, done: Float, time: Float, alpha: Float, pr
             }
             val measure = PathMeasure().apply { setPath(edge, false) }
             val way = Path().also { measure.getSegment(0f, measure.length * done, it, true) }
-            for (i in 1..3) drawPath(way, main.copy(.09f * alpha), style = Stroke(line * (1 + 2.2f * i), cap = StrokeCap.Round))
-            drawPath(way, main.copy(alpha), style = Stroke(line, cap = StrokeCap.Round))
+            for (i in 1..3) drawPath(way, thin.copy(.09f * alpha), style = Stroke(line * (1 + 2.2f * i), cap = StrokeCap.Round))
+            drawPath(way, thin.copy(alpha), style = Stroke(line, cap = StrokeCap.Round))
             val head = measure.getPosition(measure.length * done)
             val halo = line * (4.5f + wave(1.1f))
             clipPath(pill) { drawCircle(Brush.radialGradient(listOf(warm.copy(.8f * alpha), warm.copy(0f)), head, halo), halo, head) }
@@ -171,7 +174,7 @@ fun DrawScope.loading(style: Loading, done: Float, time: Float, alpha: Float, pr
         Loading.LINE -> clipPath(pill) {
             val h = 3.dp.toPx()
             val end = done * size.width
-            drawRect(Brush.horizontalGradient(listOf(main.copy(0f), main.copy(alpha)), 0f, end.coerceAtLeast(1f)), Offset(0f, size.height - h), Size(end, h))
+            drawRect(Brush.horizontalGradient(listOf(thin.copy(0f), thin.copy(alpha)), 0f, end.coerceAtLeast(1f)), Offset(0f, size.height - h), Size(end, h))
         }
     }
 }

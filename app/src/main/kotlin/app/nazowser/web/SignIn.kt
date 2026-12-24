@@ -9,6 +9,7 @@ import app.nazowser.core.Db
 import app.nazowser.core.Login
 import app.nazowser.core.Logins
 import app.nazowser.core.Settings
+import app.nazowser.core.Stats
 import app.nazowser.core.tr
 import org.json.JSONObject
 
@@ -67,6 +68,8 @@ class SignIn(val id: String, val logins: List<Login>, private val reply: JavaScr
             val t = tab.typed ?: return
             tab.typed = null
             if (SystemClock.elapsedRealtime() - t.at > 180_000) return
+            // Somewhere else by now: nobody can tell whether that sign-in was taken.
+            if (Stats.site(hostOf(tab.url)) != Stats.site(hostOf(t.login.site))) return
             Logins.load { k -> tab.keep = question(k, t.login) }
         }
 
