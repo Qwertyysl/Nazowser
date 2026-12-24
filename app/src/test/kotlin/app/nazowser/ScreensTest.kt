@@ -173,6 +173,12 @@ class ScreensTest {
         shot("window-confirm")
         ui.onNodeWithText("Cancel").performClick()
         ui.runOnIdle { assertEquals(null, answer) }
+        ui.runOnIdle { answer = null; Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.ALERT, "You have been signed out.", "") { answer = it }) }
+        ui.onNodeWithText("You have been signed out.").assertExists()
+        shot("window-alert")
+        ui.onNodeWithText("OK").performClick()
+        ui.runOnIdle { assertEquals("", answer) }
+        ui.onNodeWithText("You have been signed out.").assertDoesNotExist()
         // Left open when its window goes: the page must not hang on it.
         ui.runOnIdle { answer = "?"; Prompts.dialog(Prompts.Dialog(window, "kedai.example", Prompts.Kind.ALERT, "Siap", "") { answer = it }) }
         ui.waitForIdle()

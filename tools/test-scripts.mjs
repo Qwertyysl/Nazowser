@@ -358,6 +358,21 @@ Object.assign(checks, {
         await tap(box, 'f9', 50); await keyboard(box, true); await box.waitForTimeout(200);
         near(await at(box, 'f9'), 'in a box');
 
+        // In a page made for a big screen, which a phone shows small.
+        const { p: wide } = await desk(true, `<!doctype html><body style="margin:0">${rows(90)}`, false, { viewport: { width: 400, height: 780 }, hasTouch: true, isMobile: true });
+        await wide.evaluate(() => document.querySelector('[name=f40]').scrollIntoView({ block: 'end' }));
+        await tap(wide, 'f40', 50);
+        assert.equal(await wide.evaluate(() => document.activeElement.name), 'f40');
+        await keyboard(wide, true); await wide.waitForTimeout(200);
+        near(await wide.evaluate(() => { const r = document.querySelector('[name=f40]').getBoundingClientRect(), v = visualViewport; return Math.round((r.top + r.height / 2 - v.offsetTop) / v.height * 100); }), 'wide page');
+
+        // In a frame, which is told nothing of the keyboard.
+        const framed = await phone(`<iframe style="border:0;width:100%;height:2100px"></iframe>`);
+        await framed.evaluate(b => { document.querySelector('iframe').srcdoc = b; }, rows(30));
+        const inner = framed.frameLocator('iframe').locator('[name=f9]');
+        const b = await inner.boundingBox(); await framed.touchscreen.tap(b.x + 20, b.y + 15); await keyboard(framed, true); await framed.waitForTimeout(1100);
+        near(Math.round(((await inner.boundingBox()).y + 15) / 420 * 100), 'in a frame');
+
         // What stays put, and what the page picks itself, does not move the page.
         const bar = await phone(`<div style="position:sticky;top:0"><input name=cari></div>${rows(30)}`);
         await bar.evaluate(() => scrollTo(0, 500)); await tap(bar, 'cari', 50); await keyboard(bar, true); await bar.waitForTimeout(200);

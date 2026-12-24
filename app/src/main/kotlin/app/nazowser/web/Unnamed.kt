@@ -12,7 +12,6 @@ import app.nazowser.core.Stats
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -99,11 +98,14 @@ object Unnamed {
         val url = r.url.toString()
         if (r.method != "GET" || !url.startsWith("http") || known(url).isEmpty()) return null
         val headers = r.requestHeaders.entries.associate { it.key.lowercase() to it.value }
+        // A script of the page is asking, says so itself, and wants the answer as it is.
+        if ("x-requested-with" in headers || headers["sec-fetch-dest"] == "empty") return null
         // Which cookies may go along from another site is for the engine to say.
         val from = if (r.isForMainFrame) headers["referer"] else tab.page
         if (headers["sec-fetch-site"] == "cross-site" || from != null && Stats.site(hostOf(from)) != Stats.site(hostOf(url))) return null
-        val c = try { open(url, headers) } catch (_: IOException) { return null }
-        return try { answer(tab, url, c) } catch (_: IOException) {
+        val c = try { open(url, headers) } catch (_: Exception) { return null }
+        return try { answer(tab, url, c) } catch (_: Exception) {
+            c.disconnect()
             // It may have been heard, so do not ask again.
             WebResourceResponse("text/html", "utf-8", 504, "Gateway Timeout", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }

@@ -257,6 +257,8 @@
     const middle = () => {
         const e = wanted();
         if (!e || stuck(e)) return;
+        // A frame does not know what of it is on the screen; the engine does.
+        if (globalThis.top !== globalThis) return e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
         const v = visualViewport;
         const off = () => { const r = e.getBoundingClientRect(); return r.top + r.height / 2 - v.offsetTop - v.height / 2; };
         // Big ones the engine has to follow the caret in; near enough is no reason to move.
