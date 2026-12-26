@@ -397,7 +397,7 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
             "generic" -> Tabs.work({ Native.genericCss(text) }) { css ->
                 if (!css.isNullOrEmpty()) answer(JSONObject().put("t", "css").put("css", css))
             }
-            "near" -> Near.to(m.optString("url").take(300))
+            "near" -> Near.to(m.optString("url").take(300), tab.page)
             "segments" -> {
                 val id = m.optString("id")
                 if (id.length == 11) Tabs.work({ Blocker.segments(id) }) { list ->
