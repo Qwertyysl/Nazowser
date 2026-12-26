@@ -1,0 +1,57 @@
+# Changelog
+
+The first heading is the version of the app. Every APK gets a new one.
+
+## 0.2.6
+
+- A download you cancel stops at once, and so does the ring around the menu button. Before, both went on until Undo was gone. Undo takes the download up where it was
+
+## 0.2.5
+
+- Pages get a tenth of the hiding rules they got before. The rest is looked up by the Rust core for what the page really holds, so long pages show with less work
+- Your own DNS answers at once: known addresses are used while new ones are fetched, no time is lost on IPv6 where there is none, and an address that is dead is passed over
+- Nazowser learns which other sites a site needs and connects to them while the page is still on its way. This stays on the phone and goes with Clear browsing data
+- Downloads no longer hang near the end: when one connection crawls or goes silent, another takes over what it had left
+- Downloads reach full speed sooner, go on at full speed at once after a pause, and follow a redirect once instead of for every connection
+- Nazowser connects the moment you touch a link, a site on the home page or type in the address bar, so the page starts sooner
+- The first page after start, or after a change of network, no longer waits for the connection to the DNS server you chose
+- On most sites the blocker needs a quarter to an eighth of the time it took to get ready for a page and each frame in it
+- After an update of the app the rules you have serve until the new ones are ready
+- 62,000 more ad and tracker hosts are blocked, from HaGeZi Light, also those of phone makers and apps
+- What is blocked now fails like a host that is not there, instead of getting an empty answer
+
+## 0.2.4
+
+- Passwords: after you sign in to a site, Nazowser offers to keep the password, and one tap fills it in the next time. They stay encrypted in the app, never in an account or a backup. See, add, change and delete them in Settings, Passwords, behind your screen lock
+- Find duplicates is offered on the items of a Stock Take too
+- The whole app takes on the theme colour: the address bar, the top of every screen, cards, buttons, notes and the number pad switch. Settings, Look has three ways for the bars: Soft, Full, or the colour the page asks for
+- User names of sign-in forms are no longer learnt as text you usually type
+
+## 0.2.3
+
+- Find duplicates is offered on the items of a Goods Receiving Note, and no longer on those of a Goods Receiving Record
+- Updates shows what changed in the new version and in the one you have, without the older ones
+
+## 0.2.2
+
+- The calculator has a taller top with a grip to move it by
+- A long sum on the calculator stays at the number typed last
+
+## 0.2.1
+
+- Find duplicates shows its list below the page, so the last rows can be seen too
+
+## 0.2.0
+
+- Updates: new versions are found, downloaded and installed from Settings, with what changed in each
+- Find duplicates: on pages that list items, one tap marks every item that is there more than once and jumps from one to the next (elsewhere: Menu, Find text)
+- Pull a page down to load it again
+- A field you tap moves to the middle of the screen
+- Sites that answered apps with plain words now show their pop-up and go on, as in Chrome
+- The calculator opens with a tap on its handle, which can be dragged to the left or the right side; a tap beside it closes it
+- The ad blocking and data saving pop-ups open smoothly
+- Music and video keep playing when you change tabs, open another section or leave the app, and the tab shows a sound icon
+
+## 0.1.0
+
+- First version
