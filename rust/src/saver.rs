@@ -16,7 +16,7 @@ use std::{
 };
 
 use reqwest::header as h;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -83,7 +83,29 @@ pub fn shrink(url: &str, max: u32) -> Option<String> {
         return (n.parse::<u32>().ok()? > to).then(|| format!("{rest}/{to}px-{name}"));
     }
     if u.path().starts_with("/cdn-cgi/image/") && !u.path().contains("height=") {
-        return path_number(url, "width=", &['/', ','], max);
+        let small = path_number(url, "width=", &['/', ','], max)?;
+        return Some(if max < 640 { path_number(&small, "quality=", &['/', ','], 50).unwrap_or(small) } else { small });
+    }
+    if let Some(rest) = u.path().strip_prefix("/tr:") {
+        // ImageKit: `tr:w-auto,h-auto,q-80`, where nobody has told it how wide the screen is.
+        let options = rest.split('/').next()?;
+        let number = |p: &str| options.split(',').find_map(|o| o.strip_prefix(p)?.parse::<u64>().ok());
+        if options.contains(':') || number("w-").is_none() && (number("h-").is_some() || !options.split(',').any(|o| o == "w-auto")) { return None }
+        let was = number("w-").unwrap_or(u64::MAX);
+        if was <= max as u64 { return None }
+        let small: Vec<_> = options.split(',').map(|o| match o.split_once('-') {
+            Some(("w", _)) => format!("w-{max}"),
+            Some(("h", h)) if h.parse::<u64>().is_ok() => format!("h-{}", (number("h-").unwrap_or(1) * max as u64 / was).max(1)),
+            _ => o.to_owned(),
+        }).collect();
+        return Some(url.replacen(&format!("/tr:{options}"), &format!("/tr:{}", small.join(",")), 1));
+    }
+    if on(host, "jwpsrv.com") && u.path().starts_with("/thumbnails/") {
+        // The still of a news video, in the few widths there are.
+        let (rest, name) = url.rsplit_once('-')?;
+        let (n, kind) = name.split_once('.')?;
+        let to = [320, 480, 640, 720].into_iter().rfind(|w| *w <= max)?;
+        return (n.parse::<u32>().ok()? > to).then(|| format!("{rest}-{to}.{kind}"));
     }
     let (_, w, ht) = QUERY_CDNS.iter().find(|(d, ..)| on(host, d))?;
     scale_query(&u, w, ht, max)
@@ -127,6 +149,59 @@ fn google(url: &str, max: u32) -> Option<String> {
         }
     }).collect::<Vec<_>>().join("-");
     Some(format!("{base}={scaled}"))
+}
+
+/// A picture a page asks for, and what the user allows to be done about it.
+#[derive(Deserialize)]
+pub struct Ask {
+    pub url: String,
+    pub max: u32,
+    /// Sent along when its own server is asked.
+    pub headers: Vec<(String, String)>,
+    /// The user agreed to the service.
+    pub service: bool,
+    /// The page is one of private pictures, or one the user signed in to.
+    pub private: bool,
+    /// Names of the cookies that go with it, and whether scripts are kept from them, where the engine can tell.
+    pub cookies: Vec<(String, Option<bool>)>,
+}
+
+/// Why a picture that the service could have made small came in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kept { Nothing = 0, NotAllowed = 1, Private = 2, Cookie = 3, Failed = 4 }
+
+/// The picture made as small as it may be, or why it is not. Kotlin gives what
+/// only it knows; everything is decided here.
+pub async fn picture(ask: &Ask, cache: &Path) -> Result<(Vec<u8>, Vec<u8>), Kept> {
+    let mut kept = if compressed(&ask.url, ask.max).is_none() { Kept::Nothing }
+        else if !ask.service { Kept::NotAllowed }
+        else if ask.private { Kept::Private }
+        else if ask.cookies.iter().any(|(name, hidden)| personal(name, *hidden)) { Kept::Cookie }
+        else { Kept::Failed };
+    if kept == Kept::Failed && let Ok(small) = light(&ask.url, ask.max, cache).await { return Ok(small) }
+    // Its own server may have a smaller one, whoever the user is there.
+    let Some(small) = shrink(&ask.url, ask.max) else { return Err(kept) };
+    if kept == Kept::Nothing { kept = Kept::Failed }
+    fetch(&small, Some(&ask.url), &ask.headers, cache).await.map_err(|_| kept)
+}
+
+/// Cookies that count visits or spread the load, by how their names begin.
+const COUNTING: &[&str] = &[
+    "_ga", "_gid", "_gat", "_gcl", "_fbp", "_fbc", "_dc_gtm", "__cf", "_cfuvid", "cf_clearance", "__gads", "__gpi", "__eoi", "_clck", "_clsk", "_hj", "_scor", "_cb",
+    "_chartbeat", "_ttp", "_tt_", "ttcsid", "_twpid", "_twsid", "__utm", "_pk_", "cto_", "_pin_unauth", "_uet", "panoramaId", "OptanonConsent", "OptanonAlertBoxClosed",
+    "FCCDCF", "FCNEC", "_scid", "optimizely", "AWSALB", "AWSELB", "ak_bmsc", "bm_s", "_abck", "incap_ses", "visid_incap", "_cc_id", "bitmovin_analytics", "compass_uid",
+];
+
+/// May this cookie be what a signed-in user is known by? A site keeps scripts
+/// from those; where the engine does not tell, every unknown one may be.
+fn personal(name: &str, hidden: Option<bool>) -> bool {
+    if COUNTING.iter().any(|c| name.starts_with(c)) { return false }
+    if hidden != Some(false) { return true }
+    let name = name.to_ascii_lowercase();
+    ["sess", "auth", "token", "login", "logged", "signin", "signed", "jwt", "remember", "passw", "member", "account", "ident"].iter().any(|w| name.contains(w))
+        || name.ends_with("sid")
+        || name.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "user" | "userid" | "username" | "usr" | "uid" | "sso"))
 }
 
 /// Endings of host names that mean something only in the user's own network.
@@ -338,6 +413,39 @@ mod tests {
             "https://me:pw@a.com/a.jpg", "https://a.com/a.jpg?X-Amz-Signature=1", "https://a.com/a.jpg?access_token=1", "https://a.com/a.jpg?oh=1&oe=2",
             "https://lh3.googleusercontent.com/abc=w1600", "https://a.com/logo.svg", "https://a.com/favicon.ico", "data:image/png;base64,AA", "https://wsrv.nl/?url=a.com/a.jpg",
         ] { assert_eq!(compressed(no, 480), None, "{no}") }
+    }
+
+    #[test]
+    fn resizers_of_news_sites() {
+        is("https://assets-jpcust.jwpsrv.com/thumbnails/3g1tq65d-720.jpg", 480, Some("https://assets-jpcust.jwpsrv.com/thumbnails/3g1tq65d-480.jpg"));
+        is("https://cdn.jwpsrv.com/thumbnails/3g1tq65d-1920.jpg", 1080, Some("https://cdn.jwpsrv.com/thumbnails/3g1tq65d-720.jpg"));
+        is("https://cdn.jwpsrv.com/thumbnails/3g1tq65d-320.jpg", 480, None);
+        is("https://r.my/tr:w-auto,h-auto,q-80,f-webp/https://m.my/a-b.jpg", 480, Some("https://r.my/tr:w-480,h-auto,q-80,f-webp/https://m.my/a-b.jpg"));
+        is("https://r.my/tr:w-1200,h-600/a.jpg", 480, Some("https://r.my/tr:w-480,h-240/a.jpg"));
+        for same in ["https://r.my/tr:w-300/a.jpg", "https://r.my/tr:h-600,w-auto/a.jpg", "https://r.my/tr:q-80/a.jpg", "https://r.my/tr:w-900:rt-90/a.jpg"] { is(same, 480, None) }
+        is("https://f.my/cdn-cgi/image/width=1200,quality=85,dpr=1/https://m.my/a.jpg", 480, Some("https://f.my/cdn-cgi/image/width=480,quality=50,dpr=1/https://m.my/a.jpg"));
+    }
+
+    #[test]
+    fn whose_cookies() {
+        // As found on news sites, none of them signed in to.
+        for name in ["g_state", "AWSALB", "device", "subscriber_cookies_set_one", "bitmovin_analytics_uuid", "_pubcid"] { assert!(!personal(name, Some(false)), "{name}") }
+        for name in ["PHPSESSID", "the_star_session", ".ASPXAUTH", "c_user", "connect.sid", "communicationToken", "wordpress_logged_in_1f", "user_id"] { assert!(personal(name, Some(false)), "{name}") }
+        // Kept from scripts, or nobody can say.
+        assert!(personal("SPC_EC", Some(true)) && personal("device", None) && !personal("_ga_X1", None) && !personal("__cf_bm", Some(true)));
+    }
+
+    #[tokio::test]
+    async fn why_it_came_in_full() {
+        let why = async |url: &str, service, private, cookie: Option<&str>| {
+            let ask = Ask { url: url.into(), max: 480, headers: vec![], service, private, cookies: cookie.map(|c| (c.to_owned(), Some(true))).into_iter().collect() };
+            picture(&ask, Path::new("/nowhere")).await.unwrap_err()
+        };
+        let url = "https://a.com/a.jpg";
+        assert_eq!(why(url, false, true, Some("x")).await, Kept::NotAllowed);
+        assert_eq!(why(url, true, true, None).await, Kept::Private);
+        assert_eq!(why(url, true, false, Some("x")).await, Kept::Cookie);
+        assert_eq!(why("https://10.0.0.5/a.jpg", false, false, None).await, Kept::Nothing);
     }
 
     #[test]

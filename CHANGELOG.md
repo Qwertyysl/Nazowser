@@ -2,6 +2,14 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.7
+
+- One tap on a saved password now signs you in: it fills in the name and password and presses the sign-in button. If the page wants something else first, such as a branch or "I am not a robot", it stops there for you. Settings, Passwords has a switch for it
+- Data saver: harmless cookies that news sites set no longer stop their pictures from being compressed. Cookies that may tell who you are still do
+- The leaf now says how many pictures came in full, and why
+- Smaller pictures on more sites, also without compression
+- Data saver, Balanced: the app now asks once about compression when a page would have needed it. Until now it asked only at the highest level, and without compression next to nothing was saved. A tap beside the question no longer counts as no
+
 ## 0.2.6
 
 - A download you cancel stops at once, and so does the ring around the menu button. Before, both went on until Undo was gone. Undo takes the download up where it was

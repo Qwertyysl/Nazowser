@@ -498,6 +498,12 @@ private fun LeafCard(tab: Tab, p: Prefs, onStats: () -> Unit) {
     val changed = { Prompts.message.value = tr("Reload the page to see the change", "Muat semula laman untuk nampak perubahan") }
     if (p.saver != Saver.OFF) {
         Toggle(tr("Save data on this site", "Jimat data di laman ini"), null, host !in p.heavy) { on -> Settings.update { copy(heavy = if (on) heavy - host else heavy + host) }; changed() }
+        if (tab.full > 0) Hint(count(tab.full, "picture", "gambar") + " " + when (tab.why) {
+            1 -> tr("came in full: the site has no smaller ones. Compression, below, makes them small", "dimuat penuh: laman ini tiada saiz kecil. Mampatan di bawah boleh kecilkan")
+            2 -> tr("came in full: they may be private, on a site you sign in to", "dimuat penuh: mungkin peribadi, laman ini tempat kau log masuk")
+            3 -> tr("came in full: the site knows you by a cookie, so they may be for you alone", "dimuat penuh: laman ini kenal kau melalui kuki, jadi mungkin untuk kau seorang")
+            else -> tr("came in full: the compression service did not answer, or is resting", "dimuat penuh: servis mampatan tak menjawab, atau sedang berehat")
+        })
         CompressToggle(p, short = true)
         val site = Stats.site(host)
         if (p.compress && site in p.signedIn) Toggle(
@@ -564,7 +570,7 @@ private fun UsualRow(tab: Tab) {
 @Composable
 private fun Questions() {
     val prefs by Settings.flow.collectAsState()
-    CompressQuestion(prefs)
+    CompressQuestion(prefs, Tabs.current)
     val context = LocalContext.current
     val offer by Prompts.download.collectAsState()
     val link by Prompts.link.collectAsState()

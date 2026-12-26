@@ -192,10 +192,6 @@ native! {
         text(env, r.ok().and_then(|s| serde_json::to_string(&s).ok()))
     }
 
-    Java_app_nazowser_core_Native_shrinkImage(env, url: JString<'l>, max: jint) -> JString<'l> {
-        text(env, saver::shrink(&url.try_to_string(env)?, max as u32))
-    }
-
     // [length of head, u32 LE][head JSON][body], or null.
     Java_app_nazowser_core_Native_fetchImage(env, url: JString<'l>, original: JString<'l>, headers: JString<'l>, cache: JString<'l>) -> JByteArray<'l> {
         let (url, headers, cache) = (url.try_to_string(env)?, headers.try_to_string(env)?, cache.try_to_string(env)?);
@@ -207,12 +203,16 @@ native! {
         }
     }
 
-    // As fetchImage, from the compression service. Null when it should not, or could not.
-    Java_app_nazowser_core_Native_lightImage(env, url: JString<'l>, max: jint, cache: JString<'l>) -> JByteArray<'l> {
-        let (url, cache) = (url.try_to_string(env)?, cache.try_to_string(env)?);
-        match rt().block_on(saver::light(&url, max as u32, Path::new(&cache))) {
+    // `ask` as in saver::Ask. As fetchImage, or one byte: why the picture stays as it is, as in saver::Kept.
+    Java_app_nazowser_core_Native_picture(env, ask: JString<'l>, cache: JString<'l>) -> JByteArray<'l> {
+        let (ask, cache) = (ask.try_to_string(env)?, cache.try_to_string(env)?);
+        let made = match serde_json::from_str(&ask) {
+            Ok(ask) => rt().block_on(saver::picture(&ask, Path::new(&cache))),
+            Err(_) => Err(saver::Kept::Nothing),
+        };
+        match made {
             Ok((head, body)) => env.byte_array_from_slice(&[&(head.len() as u32).to_le_bytes(), &head[..], &body].concat()),
-            Err(_) => Ok(JByteArray::default()),
+            Err(why) => env.byte_array_from_slice(&[why as u8]),
         }
     }
 

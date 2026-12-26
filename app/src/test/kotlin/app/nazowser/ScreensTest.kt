@@ -455,6 +455,16 @@ class ScreensTest {
         assertTrue(autofill() != null)
         Settings.update { copy(logins = true) }
 
+        // What the page is told, and that pictures of the site are private from then on.
+        fun told() = org.json.JSONObject(SignIn("7", emptyList(), null).message(Login(site, "ali", "rahsia-4")))
+        assertTrue(told().run { getString("user") == "ali" && getString("word") == "rahsia-4" && getString("id") == "7" && getBoolean("enter") })
+        Settings.update { copy(enterLogins = false) }
+        assertTrue(!told().getBoolean("enter"))
+        Settings.update { copy(enterLogins = true) }
+        assertTrue(!app.nazowser.web.Blocker.privatePage("kerja.example"))
+        SignIn("7", emptyList(), null).pick(Login(site, "ali", "rahsia-4"))
+        assertTrue(app.nazowser.web.Blocker.privatePage("kerja.example"))
+
         // The offer to fill in, and the question.
         val page = Tab(911, "$site/masuk", "Masuk").apply { home = false; painted = true; error = "ujian"; signIn = SignIn("1", kept().all.filter { it.site == site }, null) }
         ui.runOnIdle { Tabs.list += page; Tabs.select(page) }
@@ -578,11 +588,32 @@ class ScreensTest {
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("doubleclick.net").assertDoesNotExist()
 
+        // Little is saved without compression: asked where it would have helped, but not where the user signs in.
+        fun full(n: Int) {
+            ui.runOnUiThread { repeat(n) { tab.leave(1) } }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+            ui.waitForIdle()
+        }
+        full(9)
+        ui.onNodeWithText("Compress every picture?").assertDoesNotExist()
+        Settings.update { copy(signedIn = setOf("berita.example")) }
+        full(1)
+        ui.onNodeWithText("Compress every picture?").assertDoesNotExist()
+        Settings.update { copy(signedIn = emptySet()) }
+        ui.onNodeWithText("Not now").performClick()
+        ui.onNodeWithText("Compress every picture?").assertDoesNotExist()
+        assertTrue(!Settings.now.compress && Settings.mark("askedCompress") != 0L)
+
         ui.onNodeWithContentDescription("8 pictures made lighter").performClick()
         ui.onNodeWithText("saved on this page, 8 pictures made lighter").assertExists()
         ui.onNodeWithText("Compress every picture").performClick()
         assertTrue(Settings.now.compress)
         popup("leaf")
+        // Why others came in full; most of them count.
+        ui.runOnUiThread { repeat(11) { tab.leave(3) }; tab.leave(0); tab.leave(9) }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+        ui.waitUntil(5000) { tab.full == 21 }
+        ui.onNodeWithText("21 pictures came in full: the site knows you by a cookie", substring = true).assertExists()
         ui.onNodeWithText("Save data on this site").performClick()
         assertEquals(app.nazowser.core.Saver.OFF, app.nazowser.web.Blocker.saverFor("https://sukan.berita.example/a"))
         assertEquals(app.nazowser.core.Saver.BALANCED, app.nazowser.web.Blocker.saverFor("https://lain.example/"))
@@ -593,6 +624,8 @@ class ScreensTest {
         // Where a password was typed, and on well-known private sites, the service hears nothing.
         val blocker = app.nazowser.web.Blocker
         assertTrue(!blocker.privatePage("www.berita.example"))
+        assertEquals("""[["sid",true],["g_state",false]]""", blocker.cookies(listOf("sid=1; path=/; secure; HttpOnly", " g_state=a=b; path=/"), true).toString())
+        assertEquals("""[["sid",null]]""", blocker.cookies(listOf("sid=1", " "), false).toString())
         blocker.signedIn("masuk.berita.example")
         assertTrue(blocker.privatePage("www.berita.example"))
         for (h in listOf("mail.google.com", "photos.google.com", "m.facebook.com", "web.whatsapp.com", "outlook.live.com", "webmail.kedai.example")) assertTrue(h, blocker.privatePage(h))

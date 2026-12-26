@@ -37,11 +37,10 @@ object Native {
     @JvmStatic external fun downloadStatus(id: Long): String?
 
     @JvmStatic external fun sponsorSegments(video: String, categories: String): String?
-    @JvmStatic external fun shrinkImage(url: String, max: Int): String?
     @JvmStatic external fun fetchImage(url: String, original: String, headers: String, cache: String): ByteArray?
     /** Bytes that smaller images saved since the last call, estimated. */
     @JvmStatic external fun takeSaved(): Long
-    /** As [fetchImage], from the compression service. */
-    @JvmStatic external fun lightImage(url: String, max: Int, cache: String): ByteArray?
+    /** `ask` as in `rust/src/saver.rs`. As [fetchImage], or one byte that says why the picture stays as it is. */
+    @JvmStatic external fun picture(ask: String, cache: String): ByteArray?
     @JvmStatic external fun trimCache(cache: String)
 }

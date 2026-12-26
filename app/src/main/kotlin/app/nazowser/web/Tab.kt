@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import app.nazowser.core.tr
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicLong
 
 /** What the page is playing. Times are in milliseconds. */
@@ -42,6 +43,9 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     /** Pictures that came smaller on this page, and the bytes that is known to have saved. */
     var light by mutableIntStateOf(0); private set
     var spared by mutableLongStateOf(0L); private set
+    /** Pictures the saver could have made smaller but did not, and mostly why. */
+    var full by mutableIntStateOf(0); private set
+    var why by mutableIntStateOf(0); private set
     var media by mutableStateOf<Media?>(null)
     var desktop by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -99,7 +103,12 @@ class Tab(val id: Long, url: String = "", title: String = "") {
     val sites = ConcurrentHashMap<String, Int>()
     private val lighter = AtomicInteger()
     private val bytes = AtomicLong()
-    private val post = Runnable { blocked = counter.get(); light = lighter.get(); spared = bytes.get() }
+    private val left = AtomicIntegerArray(5)
+    private val post = Runnable {
+        blocked = counter.get(); light = lighter.get(); spared = bytes.get()
+        full = (1 until left.length()).sumOf(left::get)
+        why = if (full == 0) 0 else (1 until left.length()).maxBy(left::get)
+    }
 
     /** Counts a blocked request; callable from any thread. */
     fun count(site: String) {
@@ -113,11 +122,17 @@ class Tab(val id: Long, url: String = "", title: String = "") {
         bytes.addAndGet(saved)
         show()
     }
+    /** Counts a picture that came in full, and why, as in `Kept` of `rust/src/saver.rs`; callable from any thread. */
+    fun leave(reason: Int) {
+        if (reason !in 1 until left.length()) return
+        left.incrementAndGet(reason)
+        show()
+    }
     private fun show() {
         Tabs.main.removeCallbacks(post)
         Tabs.main.postDelayed(post, 100)
     }
-    fun resetCount() { counter.set(0); sites.clear(); lighter.set(0); bytes.set(0); post.run() }
+    fun resetCount() { counter.set(0); sites.clear(); lighter.set(0); bytes.set(0); repeat(left.length()) { left.set(it, 0) }; post.run() }
 
     fun closePopup() = Tabs.main.post { Tabs.close(this, undo = false) }
 

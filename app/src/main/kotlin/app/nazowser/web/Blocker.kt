@@ -5,6 +5,8 @@ import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import androidx.webkit.CookieManagerCompat
+import androidx.webkit.WebViewFeature
 import app.nazowser.BuildConfig
 import app.nazowser.core.Native
 import app.nazowser.core.Net
@@ -149,7 +151,9 @@ object Blocker {
         }
         val saver = saverFor(page)
         if (saver != Saver.OFF && r.method == "GET" && kindOf(r) == "image") {
-            val (picture, saved) = lighter(url, headers, page, saver) ?: return null
+            val answer = Native.picture(ask(url, headers, page, saver), images) ?: return null
+            if (answer.size == 1) { tab?.leave(answer[0].toInt()); return null }
+            val (picture, saved) = picture(answer) ?: return null
             tab?.lighten(saved)
             Stats.lightened(hostOf(page), saved)
             return picture
@@ -168,17 +172,26 @@ object Blocker {
         if (site !in Settings.now.signedIn) Settings.update { copy(signedIn = signedIn + site) }
     }
 
-    /** Cookies that only count visits. With any other, the picture may be for this user alone. */
-    private val counting = Regex("^(_ga|_gid|_gat|_gcl|_fbp|_fbc|_dc_gtm|__cf_bm|_cfuvid|__gads|__gpi|__eoi|_clck|_clsk|_hj|_scor|_cb|_chartbeat|_ttp|_tt_|_twpid|_twsid|__utm|_pk_|cto_|_pin_unauth|_uet|panoramaId|OptanonConsent|OptanonAlertBoxClosed|FCCDCF|FCNEC|_scid|optimizely)")
-    private fun personalised(url: String) =
-        CookieManager.getInstance().getCookie(url).orEmpty().split(';').map { it.substringBefore('=').trim() }.any { it.isNotEmpty() && !counting.containsMatchIn(it) }
-
-    /** The picture made smaller, and the bytes that saved where known. `null`: as it is. */
-    private fun lighter(url: String, headers: Map<String, String>, page: String, saver: Saver): Pair<WebResourceResponse, Long>? {
-        if (Settings.now.compress && !privatePage(hostOf(page)) && !personalised(url))
-            Native.lightImage(url, saver.imageWidth, images)?.let(::picture)?.let { return it }
-        return smaller(url, headers, saver)
+    /** What only this side knows; `rust/src/saver.rs` decides what is done about the picture. */
+    private fun ask(url: String, headers: Map<String, String>, page: String, saver: Saver): String {
+        val service = Settings.now.compress
+        val private = privatePage(hostOf(page))
+        val wanted = headers.entries.filter { it.key.lowercase() in setOf("accept", "referer", "origin", "user-agent") }
+        return JSONObject().put("url", url).put("max", saver.imageWidth).put("service", service).put("private", private)
+            .put("headers", JSONArray(wanted.map { JSONArray(listOf(it.key, it.value)) }))
+            .put("cookies", if (service && !private) cookies(url) else JSONArray()).toString()
     }
+
+    /** Names of the cookies the picture's host would get, and whether pages are kept from reading them, where the engine tells. */
+    private fun cookies(url: String): JSONArray {
+        val all = CookieManager.getInstance()
+        val told = WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
+        return cookies(if (told) CookieManagerCompat.getCookieInfo(all, url) else all.getCookie(url).orEmpty().split(';'), told)
+    }
+    internal fun cookies(all: List<String>, told: Boolean) = JSONArray(all.filter { it.isNotBlank() }.map { c ->
+        val parts = c.split(';').map { it.trim() }
+        JSONArray().put(parts[0].substringBefore('=')).put(if (told) parts.drop(1).any { it.equals("HttpOnly", true) } else JSONObject.NULL)
+    })
 
     private fun document(tab: Tab?, url: String): WebResourceResponse? {
         if (!active(url)) return null
@@ -251,14 +264,7 @@ object Blocker {
         return WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
     }
 
-    /** Asks the image host for a version that fits a phone. */
-    private fun smaller(url: String, headers: Map<String, String>, saver: Saver): Pair<WebResourceResponse, Long>? {
-        val small = Native.shrinkImage(url, saver.imageWidth) ?: return null
-        val wanted = headers.entries.filter { it.key.lowercase() in setOf("accept", "referer", "origin", "user-agent") }
-        val answer = Native.fetchImage(small, url, JSONArray(wanted.map { JSONArray(listOf(it.key, it.value)) }).toString(), images) ?: return null
-        return picture(answer)
-    }
-
+    /** The picture made smaller, and the bytes that saved where known. */
     private fun picture(answer: ByteArray): Pair<WebResourceResponse, Long>? {
         if (answer.size < 4) return null
         val head = ByteBuffer.wrap(answer).order(ByteOrder.LITTLE_ENDIAN).int

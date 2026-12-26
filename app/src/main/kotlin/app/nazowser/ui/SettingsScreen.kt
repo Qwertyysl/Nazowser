@@ -86,7 +86,9 @@ import app.nazowser.core.Updates
 import app.nazowser.core.language
 import app.nazowser.core.tr
 import app.nazowser.web.Blocker
+import app.nazowser.web.Tab
 import app.nazowser.web.Tabs
+import app.nazowser.web.hostOf
 import app.nazowser.web.scriptsSupported
 import java.io.File
 
@@ -258,14 +260,20 @@ fun CompressToggle(p: Prefs, short: Boolean = false) = Toggle(
     ), p.compress,
 ) { Settings.update { copy(compress = it) } }
 
-/** Once, to those who want to save the most: without it little can be done on most sites. */
+/**
+ * Once: without it little can be done on most sites. At once to those who want to
+ * save the most, to others on a page where it would have helped.
+ */
 @Composable
-fun CompressQuestion(p: Prefs) {
+fun CompressQuestion(p: Prefs, tab: Tab?) {
     var asked by remember { mutableStateOf(Settings.mark("askedCompress") != 0L) }
-    if (p.saver != Saver.MAX || p.compress || asked) return
+    if (p.saver == Saver.OFF || p.compress || asked) return
+    // Not over work: a site signed in to would not be compressed anyway.
+    if (p.saver != Saver.MAX && (tab == null || tab.home || tab.why != 1 || tab.full < 10 || Blocker.privatePage(hostOf(tab.url)))) return
     val answer = { yes: Boolean -> asked = true; Settings.mark("askedCompress", 1); if (yes) Settings.update { copy(compress = true) } }
+    // A tap beside it answers nothing: it is asked again another day.
     AlertDialog(
-        { answer(false) }, icon = { Icon(Icons.Leaf, null, tint = MaterialTheme.colorScheme.eco) },
+        { asked = true }, icon = { Icon(Icons.Leaf, null, tint = MaterialTheme.colorScheme.eco) },
         title = { Text(tr("Compress every picture?", "Mampat semua gambar?")) },
         text = {
             Text(tr(
@@ -288,7 +296,10 @@ private fun Data(p: Prefs, onStats: () -> Unit) {
             Saver.MAX -> tr("Pictures and icons as small as they go, YouTube up to ${p.saver.videoHeight}p.", "Gambar dan ikon sekecil yang boleh, YouTube hingga ${p.saver.videoHeight}p.")
         })
     }
-    if (p.saver != Saver.OFF) Card { CompressToggle(p) }
+    if (p.saver != Saver.OFF) Card {
+        if (!p.compress) Hint(tr("Without this, few sites have smaller pictures to give, and little is saved.", "Tanpa ini, tak banyak laman ada gambar kecil, jadi sedikit sahaja dijimatkan."))
+        CompressToggle(p)
+    }
     Card {
         Link(tr("Statistics", "Statistik"), tr("How much was saved, and where", "Berapa banyak dijimatkan, dan di mana"), onStats)
         p.heavy.sorted().forEach { host -> Host(tr("Full pictures: $host", "Gambar penuh: $host"), tr("Save data again on $host", "Jimat semula di $host")) { Settings.update { copy(heavy = heavy - host) } } }
