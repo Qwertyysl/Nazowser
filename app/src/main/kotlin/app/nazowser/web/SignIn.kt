@@ -20,9 +20,15 @@ import org.json.JSONObject
  */
 class SignIn(val id: String, val logins: List<Login>, private val reply: JavaScriptReplyProxy?) {
     fun pick(l: Login) {
-        runCatching { reply?.postMessage(JSONObject().put("t", "login").put("id", id).put("user", l.user).put("word", l.word).toString()) }
+        // Filled in, it is not seen being typed; pictures of the site are private from here on.
+        Blocker.signedIn(hostOf(l.site))
+        runCatching { reply?.postMessage(message(l)) }
         Logins.save(l.copy(at = System.currentTimeMillis()))
     }
+
+    /** `enter`: also press the button that signs in. */
+    internal fun message(l: Login) =
+        JSONObject().put("t", "login").put("id", id).put("user", l.user).put("word", l.word).put("enter", Settings.now.enterLogins).toString()
 
     /** Asked once the user is in. `old`: what it would replace. */
     class Keep(val login: Login, val old: Login?)

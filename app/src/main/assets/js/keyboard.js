@@ -330,11 +330,63 @@
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, text);
             for (const t of [ 'input', 'change' ]) e.dispatchEvent(new Event(t, { bubbles: true }));
         };
+
+        // What signs in, by what is written on it. A wrong guess may send
+        // something else, so when in doubt nothing is pressed.
+        const enters = /log.?(?:in|on)\b|sign.?(?:in|on)\b|masuk|submit|hantar|\benter\b|continue|teruskan/i;
+        const strays = /forg[eo]t|lupa|reset|regist|daftar|sign.?up|create|google|facebook|apple|microsoft|\bsso\b|\bqr\b|cancel|batal|clear|show|hide|lihat|tunjuk|sorok|search|cari/i;
+        const written = e => [ e.innerText, e.value, e.getAttribute('aria-label'), e.title, e.id, e.name ].filter(t => typeof t === 'string').join(' ');
+        const after = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        const button = word => {
+            const form = word.form;
+            const all = [ ...document.querySelectorAll('button,input[type=submit],input[type=image],input[type=button],[role=button],a[onclick],a[href^="javascript:"],a[href="#"]') ]
+                .filter(b => (b.form ?? b.closest('form')) === form && after(word, b) && seen(b) && !strays.test(written(b)));
+            const sends = all.filter(b => b.form && /^(?:submit|image)$/.test(b.type));
+            return sends.find(b => enters.test(written(b))) ?? all.find(b => enters.test(written(b))) ?? (sends.length === 1 ? sends[0] : null);
+        };
+        // Something the user still has to fill in: a branch, a code, "I am not a robot".
+        const missing = ({ name, word }, b) => {
+            const form = word.form, from = name ?? word;
+            const fields = [ ...(form ? form.elements : document.querySelectorAll('input,select,textarea')) ].filter(e => form || !e.form);
+            return fields.find(e => {
+                if (/^(?:g-recaptcha|h-captcha|cf-turnstile)-response$/.test(e.name)) return !e.value && !e.closest('.grecaptcha-badge,[data-size=invisible]');
+                if (e.disabled || e.readOnly || !seen(e)) return false;
+                if (form && !form.noValidate && e.willValidate && !e.validity.valid) return true;
+                const asks = e instanceof HTMLSelectElement || e instanceof HTMLInputElement && /^(?:text|email|tel|url|number)$/.test(e.type);
+                return asks && !e.value.trim() && (e === from || after(from, e)) && (!b || after(e, b));
+            });
+        };
+        const enter = (b, user, word) => {
+            const same = () => now === b && seen(b.word) && b.word.value === word && (!user || !b.name || b.name.value.trim().toLowerCase() === user.toLowerCase());
+            let n = 0;
+            const wait = setInterval(() => {
+                // Pages often allow the button only a moment after both are filled in.
+                const press = same() ? button(b.word) : null;
+                if (same() && ++n < 20 && (!press || press.disabled || press.getAttribute('aria-disabled') === 'true')) return;
+                clearInterval(wait);
+                if (!press || press.disabled) return;
+                const form = b.word.form;
+                const to = press.formAction || form?.action;
+                if (location.protocol === 'https:' && form && /^http:/i.test(typeof to === 'string' ? to : '')) return;
+                // The page has cut nothing off, but would not take more than this either.
+                if ([ b.name, b.word ].some(f => f && f.maxLength >= 0 && f.value.length > f.maxLength)) return;
+                const left = missing(b, press);
+                if (left) return left.focus();
+                // Leaving the field is what some pages wait for, and the keyboard goes.
+                b.word.blur();
+                press.click();
+            }, 100);
+        };
+        let entered = 0;
         loginSaid = m => {
             if (!now || m.id !== now.id) return;
             const { name, word } = now;
             put(name, m.user);
             put(word, m.word);
+            // Two quick taps are one sign-in: some sites count them.
+            if (!m.enter || Date.now() - entered < 3000) return;
+            entered = Date.now();
+            enter(now, m.user, m.word);
         };
     }
 

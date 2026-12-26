@@ -107,6 +107,11 @@ fun LoginPart(p: Prefs) {
             tr("When you sign in to a site, Nazowser asks whether to keep the password. While this is on, the phone's own autofill, such as Google's, is not used in Nazowser", "Bila kau log masuk ke satu laman, Nazowser tanya nak simpan kata laluan atau tidak. Bila ini hidup, autofill telefon macam Google tak digunakan dalam Nazowser"),
             p.logins,
         ) { Settings.update { copy(logins = it) } }
+        if (p.logins) Toggle(
+            tr("Sign in with one tap", "Log masuk dengan satu tekan"),
+            tr("Tapping a saved password also presses the sign-in button. If something else has to be filled in first, it leaves that to you", "Tekan kata laluan yang disimpan, butang log masuk terus ditekan sekali. Kalau ada benda lain perlu diisi dulu, bahagian itu kau yang isi"),
+            p.enterLogins,
+        ) { Settings.update { copy(enterLogins = it) } }
     }
     val all = kept
     if (!open || all == null) Card {
@@ -211,7 +216,7 @@ fun SignInRow(tab: Tab) {
         items(s.logins, key = { it.user }) { l ->
             Surface({ s.pick(l) }, Modifier, shape = CircleShape, color = c.primary, contentColor = c.onPrimary, shadowElevation = 3.dp) {
                 Row(Modifier.heightIn(min = 40.dp).widthIn(max = 260.dp).padding(14.dp, 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Icon(Icons.Lock, tr("Fill in the password of", "Isi kata laluan"), Modifier.size(16.dp))
+                    Icon(Icons.Lock, if (Settings.now.enterLogins) tr("Sign in as", "Log masuk sebagai") else tr("Fill in the password of", "Isi kata laluan"), Modifier.size(16.dp))
                     Text(l.user.ifEmpty { tr("Saved password", "Kata laluan disimpan") }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 }
             }

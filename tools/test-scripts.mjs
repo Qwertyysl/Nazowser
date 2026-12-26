@@ -527,6 +527,43 @@ Object.assign(checks, {
         await p.focus('[name=u]');
         assert.equal((await said(p, 'login-at')).length, 2);
     },
+    async 'a picked login signs in, once, and only when nothing else is asked'() {
+        // What was pressed and sent, half a second after the tap (or longer).
+        const tried = async (body, { user = 'ali', times = 1, wait = 500, enter = true, set } = {}) => {
+            const { p } = await gate(`<!doctype html><meta charset=utf-8>${body}`);
+            await p.evaluate(() => {
+                heard = [];
+                window.addEventListener('click', e => { const b = e.target.closest('button,input,a,[role=button]'); heard.push(b.id || b.textContent); }, true);
+                window.addEventListener('submit', e => { heard.push('sent'); e.preventDefault(); }, true);
+            });
+            if (set) await p.evaluate(set);
+            const id = (await said(p, 'login-at'))[0].id;
+            for (let i = 0; i < times; i++) await p.evaluate(m => keys.onmessage({ data: JSON.stringify(m) }), { t: 'login', id, user, word: 'rahsia', enter });
+            await p.waitForTimeout(wait);
+            return p.evaluate(() => [ ...heard, document.activeElement?.name ?? '' ].join(' ').trim());
+        };
+        const form = (inner, more = '') => `<form ${more}>${inner}</form>`;
+        const two = '<input name=u><input type=password name=p>';
+        const eye = '<button id=mata onclick="return false">Show</button>';
+        // The eye beside the password is not the button, nor is Google's.
+        assert.equal(await tried(form(`${two}${eye}<button id=g>Sign in with Google</button><button id=ok>Log in</button>`), { times: 2 }), 'ok sent');
+        assert.equal(await tried(form(`${two}<input type=submit id=ok value="Log Masuk">`)), 'ok sent');
+        assert.equal(await tried(form(`${two}<button id=ok>&rarr;</button>`)), 'ok sent');
+        assert.equal(await tried(`<div>${two}<a href="#" id=lupa>Lupa kata laluan</a><div role=button id=ok>Masuk</div></div>`), 'ok');
+        assert.equal(await tried(form(`${two}<a href="javascript:void 0" id=ok>LOGIN</a>`)), 'ok');
+        // Allowed only once the page has seen both.
+        assert.equal(await tried(form(`${two}<button id=ok disabled>Masuk</button>`), { wait: 900, set: () => document.querySelector('[name=p]').addEventListener('input', () => setTimeout(() => { document.querySelector('#ok').disabled = false; }, 300)) }), 'ok sent');
+        // Off, or something is left to do or to doubt.
+        assert.equal(await tried(form(`${two}<button id=ok>Masuk</button>`), { enter: false }), 'p');
+        assert.equal(await tried(door.replace('<!doctype html>', '')), 'cawangan');
+        assert.equal(await tried(form(`${two}<select name=syarikat><option value="">Pilih<option>A</select><button id=ok>Masuk</button>`)), 'syarikat');
+        assert.equal(await tried(form(`${two}<textarea name=g-recaptcha-response style="display:none"></textarea><button id=ok>Masuk</button>`)), 'p');
+        assert.equal(await tried(form(`${two}<div class=grecaptcha-badge><textarea name=g-recaptcha-response style="display:none"></textarea></div><button id=ok>Masuk</button>`)), 'ok sent');
+        assert.equal(await tried(form(`${two}<button id=a>A</button><button id=b>B</button>`), { wait: 2300 }), 'p');
+        assert.equal(await tried(form(`<input name=u maxlength=2><input type=password name=p><button id=ok>Masuk</button>`)), 'p');
+        // Fields further on have nothing to do with it.
+        assert.equal(await tried(form(`<input name=cari>${two}<button id=ok>Masuk</button><input name=berita>`)), 'ok sent');
+    },
     async 'no sign-in is seen in frames, card forms, new passwords, or when it is off'() {
         const quiet = async (p, frame = p) => {
             for (const e of await frame.$$('input')) { await e.focus(); await p.keyboard.type('123'); }
