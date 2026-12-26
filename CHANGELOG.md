@@ -7,6 +7,11 @@ The first heading is the version of the app. Every APK gets a new one.
 - Pages get a tenth of the hiding rules they got before. The rest is looked up by the Rust core for what the page really holds, so long pages show with less work
 - Your own DNS answers at once: known addresses are used while new ones are fetched, no time is lost on IPv6 where there is none, and an address that is dead is passed over
 - Nazowser learns which other sites a site needs and connects to them while the page is still on its way. This stays on the phone and goes with Clear browsing data
+- Downloads no longer hang near the end: when one connection crawls or goes silent, another takes over what it had left
+- Downloads reach full speed sooner, go on at full speed at once after a pause, and follow a redirect once instead of for every connection
+- Nazowser connects the moment you touch a link, a site on the home page or type in the address bar, so the page starts sooner
+- The first page after start, or after a change of network, no longer waits for the connection to the DNS server you chose
+- On most sites the blocker needs a quarter to an eighth of the time it took to get ready for a page and each frame in it
 - After an update of the app the rules you have serve until the new ones are ready
 - 62,000 more ad and tracker hosts are blocked, from HaGeZi Light, also those of phone makers and apps
 - What is blocked now fails like a host that is not there, instead of getting an empty answer

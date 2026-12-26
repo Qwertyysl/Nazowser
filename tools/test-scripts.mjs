@@ -116,6 +116,18 @@ const checks = {
         for (const i of [ 0, 1, 2 ]) assert.equal(new Set(all(i)).size, all(i).length, 'nothing twice');
         assert.deepEqual(all(1), [ 'Buka laman ini sekarang juga d' ], 'no more than the rules need');
     },
+    async 'the site a link leads to is told as the finger comes down'() {
+        const { p } = await open(true, watch);
+        await p.evaluate(() => {
+            const d = document.createElement('div');
+            d.innerHTML = '<p><a id=n1 href="https://lain.example/a?b=1"><b>pautan</b></a><p><a id=n2 href="/sini">sini</a><p><a id=n3 href="tel:123">tel</a>';
+            document.body.prepend(d);
+            addEventListener('click', e => e.preventDefault(), true);
+        });
+        for (const id of [ '#n1 b', '#n2', '#n3' ]) await p.click(id);
+        await p.evaluate(() => document.getElementById('n1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true })));
+        assert.deepEqual(await p.evaluate(() => sent.filter(m => m.t === 'near')), [ { t: 'near', url: 'https://lain.example' } ]);
+    },
     async 'sponsor and intro are skipped once'() {
         const { p } = await open(true, watch);
         await p.evaluate(() => { const v = document.querySelector('video'); window.jumps = []; let last = 0; v.addEventListener('seeking', () => jumps.push([ last, v.currentTime ])); v.addEventListener('timeupdate', () => { last = v.currentTime; }); return v.play(); });

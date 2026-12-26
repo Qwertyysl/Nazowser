@@ -118,6 +118,7 @@ import app.nazowser.core.count
 import app.nazowser.core.tr
 import app.nazowser.download.Downloads
 import app.nazowser.web.Backstage
+import app.nazowser.web.Near
 import app.nazowser.web.Printer
 import app.nazowser.web.Prompts
 import app.nazowser.web.Pull
@@ -366,6 +367,11 @@ private fun Edit(tab: Tab, p: Prefs, tint: Color?, done: (String?) -> Unit) {
     LaunchedEffect(text.text) {
         delay(60)
         found = if (text.text == start) emptyList() else withContext(Dispatchers.IO) { Db.suggest(text.text.trim()) }
+        // Not to a half-typed address, which may be somebody else's.
+        if (text.text.isNotBlank() && text.text != start) {
+            if (asAddress(text.text) == null) Near.to(p.search.url)
+            Near.to(found.firstOrNull()?.url)
+        }
     }
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) { Edges(tint) }

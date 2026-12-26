@@ -79,6 +79,10 @@ native! {
         text(env, serde_json::to_string(&c).ok())
     }
 
+    Java_app_nazowser_core_Native_scriptlets(env, url: JString<'l>) -> JString<'l> {
+        text(env, Some(filters::scriptlets(&url.try_to_string(env)?)))
+    }
+
     Java_app_nazowser_core_Native_genericCss(env, query: JString<'l>) -> JString<'l> {
         #[derive(Deserialize)]
         struct Query { classes: Vec<String>, ids: Vec<String>, starts: [Vec<String>; 3], exceptions: HashSet<String> }

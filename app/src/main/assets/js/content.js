@@ -292,6 +292,16 @@
         else if (m.t === 'blob' || m.t === 'resend') saveBlob(m);
         else if (m.t === 'segments' && m.id === videoId) segments = m.list;
     };
+
+    // ---- Links ---------------------------------------------------------
+
+    // A finger rests on a link for a tenth of a second before it opens: time
+    // to connect to the site it leads to.
+    addEventListener('pointerdown', e => {
+        const a = e.isTrusted && e.composedPath().find(n => n.localName === 'a' && typeof n.href === 'string');
+        if (a && /^https?:$/.test(a.protocol) && a.origin !== location.origin) send({ t: 'near', url: a.origin });
+    }, { capture: true, passive: true });
+
     if (config.cosmetics) send({ t: 'page', url: location.href, top });
     else send({ t: 'hello' });
 })();

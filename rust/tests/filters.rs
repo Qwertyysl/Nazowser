@@ -116,3 +116,30 @@ fn rules_about_links_are_found_by_what_the_page_holds() {
     assert!(ask([&[], &[], &["MejaVIP slot"]], &[]).contains(r#"img[alt^="mejavip" i]"#));
     assert_eq!(ask([&["/", "", "#a", "https://é.example/ü"], &["Berita hari ini"], &["Gambar"]], &[]), "");
 }
+
+/// What a page needs before it loads, without the rest.
+#[test]
+fn scripts_alone_are_the_same_scripts() {
+    load();
+    // The engine gives them in any order.
+    let lines = |s: String| { let mut l: Vec<_> = s.lines().map(str::to_owned).collect(); l.sort(); l };
+    for url in ["https://m.youtube.com/watch?v=a", "https://news.example/"] {
+        assert!(lines(filters::scriptlets(url)) == lines(filters::cosmetics(url).script), "{url}");
+    }
+    assert!(!filters::scriptlets("https://m.youtube.com/").is_empty());
+}
+
+/// Rules on how links begin live outside the engine, also after a restart.
+#[test]
+fn link_rules_survive_a_restart() {
+    let dir = std::env::temp_dir().join(format!("nazo-starts-{}", std::process::id()));
+    let lists = dir.join("lists");
+    std::fs::create_dir_all(&lists).unwrap();
+    std::fs::write(dir.join("resources.json"), "[]").unwrap();
+    std::fs::write(lists.join("a.txt"), "##a[href^=\"https://slot.example/\"]\n##[title^=\"menang\" i]\n##.iklan > a[href^=\"https://x.example/\"]\n##a[href^=\"https://y.example/\"]:has-text(z)\n").unwrap();
+    let (engine, starts) = filters::compile(&lists).unwrap();
+    assert_eq!(starts, ["[title^=\"menang\" i]", "a[href^=\"https://slot.example/\"]"]);
+    let left = engine.url_cosmetic_resources("https://nowhere.invalid/");
+    assert!(left.hide_selectors.iter().all(|s| !s.contains("slot.example") && !s.contains("menang")));
+    std::fs::remove_dir_all(dir).unwrap();
+}

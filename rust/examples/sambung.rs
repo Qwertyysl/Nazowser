@@ -44,6 +44,50 @@ async fn visit(proxy: u16, host: &str, port: u16) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
 
+async fn secure() -> Server {
+    use rustls::pki_types::{PrivateKeyDer, pem::PemObject};
+    let cert = rcgen::generate_simple_self_signed(["dns.test".to_owned()]).unwrap();
+    let ca = std::env::temp_dir().join(format!("nazo-sambung-{}.pem", std::process::id()));
+    std::fs::write(&ca, cert.cert.pem()).unwrap();
+    // SAFETY: nothing else reads the environment at this moment.
+    unsafe { std::env::set_var("NAZO_DEV_CA", ca) };
+    let key = PrivateKeyDer::from_pem_slice(cert.signing_key.serialize_pem().as_bytes()).unwrap();
+    #[allow(deprecated)]
+    let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert.cert.der().clone()], key).unwrap();
+    let tls = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+    let l = TcpListener::bind((LOCAL, 0)).await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((c, _)) = l.accept().await {
+            let tls = tls.clone();
+            tokio::spawn(async move {
+                sleep(Duration::from_millis(180)).await;
+                let mut s = tls.accept(c).await?;
+                loop {
+                    let mut q = vec![0; s.read_u16().await? as usize];
+                    s.read_exact(&mut q).await?;
+                    sleep(Duration::from_millis(60)).await;
+                    let mut end = 12;
+                    while q[end] != 0 { end += q[end] as usize + 1 }
+                    end += 5;
+                    let a = q[end - 3] == 1;
+                    let mut r = q[..2].to_vec();
+                    r.extend([0x81, 0x80, 0, 1, 0, a as u8, 0, 0, 0, 0]);
+                    r.extend(&q[12..end]);
+                    if a { r.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 1]) }
+                    s.write_u16(r.len() as u16).await?;
+                    s.write_all(&r).await?;
+                    s.flush().await?;
+                }
+                #[allow(unreachable_code)]
+                std::io::Result::Ok(())
+            });
+        }
+    });
+    Server { kind: Kind::Dot, host: "dns.test".into(), path: None, port: Some(port), ips: vec![LOCAL] }
+}
+
 fn middle(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v[v.len() / 2] }
 
 fn main() {
@@ -64,5 +108,14 @@ fn main() {
             }
             println!("{round}: {:.1} ms", middle(t));
         }
+
+        // Encrypted, from a server three round trips of 60 ms away.
+        let mut t = Vec::new();
+        for i in 0..3 {
+            dns::set(Some(secure().await)).await.unwrap();
+            sleep(Duration::from_millis(500)).await;
+            t.push(visit(proxy, &format!("s{i}.example"), port).await);
+        }
+        println!("first site after DNS over TLS was chosen, or the network changed: {:.1} ms", middle(t));
     });
 }

@@ -102,10 +102,12 @@ pub async fn set(server: Option<Server>) -> io::Result<()> {
 async fn choose(server: Option<Server>) -> io::Result<()> {
     let active = server.map(|server| Arc::new(Active { server, resolver: OnceCell::new() }));
     ACTIVE.store(active.clone());
-    match active {
-        Some(a) => a.resolver().await.map(|_| ()),
-        None => Ok(()),
-    }
+    let Some(a) = active else { return Ok(()) };
+    let r = a.resolver().await?.clone();
+    // The first question waits for the connection to the server, so ask one
+    // that nobody needs before a page does.
+    tokio::spawn(async move { let _ = r.lookup(".", RecordType::NS).await; });
+    Ok(())
 }
 
 /// Drops pooled connections after a network change. What is known still

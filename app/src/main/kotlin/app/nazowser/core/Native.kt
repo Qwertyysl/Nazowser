@@ -10,6 +10,7 @@ object Native {
     /** `null` allows, `""` blocks, anything else is a `data:` URL to answer with. */
     @JvmStatic external fun check(url: String, source: String, kind: String): String?
     @JvmStatic external fun cosmetics(url: String): String?
+    @JvmStatic external fun scriptlets(url: String): String?
     @JvmStatic external fun genericCss(query: String): String?
 
     /** [url] is about to open: a JSON list of the sites its site has always needed. */

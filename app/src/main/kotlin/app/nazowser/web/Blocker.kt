@@ -272,6 +272,8 @@ object Blocker {
 
     // What the content script asks for.
 
+    /** What has to run before the page does. Called on the main thread, so without the rest of [cosmetics]. */
+    fun scriptlets(url: String): String = if (active(url)) Native.scriptlets(url).orEmpty() else ""
     fun cosmetics(url: String): JSONObject? = if (active(url)) Native.cosmetics(url)?.let(::JSONObject) else null
 
     fun segments(id: String): String? {

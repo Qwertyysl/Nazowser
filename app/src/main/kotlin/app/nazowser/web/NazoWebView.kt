@@ -282,17 +282,23 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         register("${u.scheme}://$host" + if (u.port > 0) ":${u.port}" else "")
         // The way to the other sites it takes its pictures and scripts from is
         // made while the page itself is still on its way.
-        Tabs.work({ Native.expect(url)?.takeIf { it.length > 2 }?.also { if (!has(WebViewFeature.PRECONNECT)) Native.warm(it) } }) { sites ->
-            if (sites != null && !gone && has(WebViewFeature.PRECONNECT)) runCatching {
-                val profile = if (has(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(this) else return@runCatching
-                org.json.JSONArray(sites).let { a -> for (i in 0 until a.length()) profile.preconnect(a.getString(i)) }
-            }
+        Tabs.work({ Native.expect(url)?.takeIf { it.length > 2 }?.also { if (!connects) Native.warm(it) } }) { if (it != null) connect(it) }
+    }
+
+    /** Can the engine be told to connect? Otherwise the Rust core does what it can. */
+    val connects get() = !gone && has(WebViewFeature.PRECONNECT) && has(WebViewFeature.MULTI_PROFILE)
+
+    /** To these sites, a JSON list, before they are asked for anything. */
+    fun connect(sites: String) {
+        if (connects) runCatching {
+            val profile = WebViewCompat.getProfile(this)
+            org.json.JSONArray(sites).let { a -> for (i in 0 until a.length()) profile.preconnect(a.getString(i)) }
         }
     }
 
     private fun register(origin: String) {
         if (!scriptsSupported || scriptlets.containsKey(origin)) return
-        val code = Blocker.cosmetics("$origin/")?.optString("script").orEmpty()
+        val code = Blocker.scriptlets("$origin/")
         scriptlets[origin] = if (code.isEmpty()) null else runCatching { WebViewCompat.addDocumentStartJavaScript(this, code, setOf(origin)) }.getOrNull()
         while (scriptlets.size > 24) scriptlets.entries.first().let { it.value?.remove(); scriptlets.remove(it.key) }
     }
@@ -391,6 +397,7 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
             "generic" -> Tabs.work({ Native.genericCss(text) }) { css ->
                 if (!css.isNullOrEmpty()) answer(JSONObject().put("t", "css").put("css", css))
             }
+            "near" -> Near.to(m.optString("url").take(300))
             "segments" -> {
                 val id = m.optString("id")
                 if (id.length == 11) Tabs.work({ Blocker.segments(id) }) { list ->

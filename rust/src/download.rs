@@ -5,7 +5,9 @@
 //! speed is the measured total of all of them. Neither number is estimated.
 //!
 //! Work is split dynamically: a free connection always takes over half of the
-//! largest unfinished segment, so all connections stay busy until the end.
+//! largest unfinished segment, so all connections stay busy until the end. One
+//! that lags far behind the others has the rest of its segment taken away, or
+//! the last few percent would wait for it.
 
 use std::{
     collections::HashMap,
@@ -30,7 +32,16 @@ use crate::net;
 const FLUSH: usize = 256 * 1024;
 /// Never split a segment into pieces smaller than this.
 const MIN_SPLIT: u64 = 512 * 1024;
-const WARMUP: Duration = Duration::from_millis(500);
+/// The same where that would take long.
+const MIN_SPLIT_SLOW: u64 = 64 * 1024;
+const LONG: f64 = 2.;
+/// A connection gets this long to show what it can do.
+const TRIAL: Duration = Duration::from_secs(4);
+/// Silence of one connection while others receive.
+const SILENCE: Duration = Duration::from_secs(6);
+/// The first connection is measured until its speed is steady, or this long.
+const WARMUP: Duration = Duration::from_millis(300);
+const LOOK: Duration = Duration::from_millis(200);
 const BASELINE: Duration = Duration::from_millis(1500);
 const TICK: Duration = Duration::from_millis(250);
 const WINDOW: usize = 8;
@@ -68,10 +79,28 @@ struct Segment {
     /// Bytes received for it in this session.
     #[serde(skip)]
     got: u64,
+    #[serde(skip)]
+    since: Option<Instant>,
+    /// How often its bytes were taken from a connection that lagged.
+    #[serde(skip)]
+    taken: u32,
 }
 
+impl Segment {
+    fn new(start: u64, end: u64) -> Self { Segment { start, pos: start, end, busy: true, got: 0, since: Some(Instant::now()), taken: 0 } }
+}
+
+/// What a free connection could do.
+enum Pick { Free(usize), Split(usize), Take(usize) }
+
 #[derive(Serialize, Deserialize)]
-struct Saved { total: u64, validator: Option<String>, segments: Vec<Segment> }
+struct Saved {
+    total: u64,
+    validator: Option<String>,
+    segments: Vec<Segment>,
+    #[serde(default)]
+    normal: u64,
+}
 
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -100,11 +129,20 @@ struct Meter {
     samples: Vec<(Instant, u64)>,
     /// `Segment::got` of every segment, at the times of `samples`.
     lanes: Vec<Vec<u64>>,
+    /// The most one connection did among the others.
+    best: u64,
     normal: u64,
     boosted: u64,
 }
 
 impl Meter {
+    /// Bytes per second of each segment lately; `None` for one too new to tell.
+    fn rates(&self) -> Vec<Option<f64>> {
+        let (Some(a), Some(b)) = (self.lanes.first(), self.lanes.last()) else { return vec![] };
+        let secs = (self.samples[self.samples.len() - 1].0 - self.samples[0].0).as_secs_f64();
+        b.iter().enumerate().map(|(i, n)| a.get(i).filter(|_| secs >= 1.).map(|a| (n - a) as f64 / secs)).collect()
+    }
+
     /// What one connection alone would give right now. The fastest one shows
     /// it when the server limits each connection; when the line itself is the
     /// limit they only share it, which the speed measured at the start tells.
@@ -128,6 +166,8 @@ pub struct Job {
     total: AtomicU64,
     resumable: AtomicBool,
     validator: Mutex<Option<String>>,
+    /// Where the address led, so that not every connection is sent around.
+    direct: Mutex<Option<reqwest::Url>>,
     /// Bytes received in this session, for the speed meter only.
     received: AtomicU64,
     active: AtomicUsize,
@@ -170,6 +210,8 @@ pub fn start(id: i64, params: Params, file: File) {
         total: AtomicU64::new(saved.as_ref().map_or(u64::MAX, |s| s.total)),
         resumable: AtomicBool::new(saved.is_some()),
         validator: Mutex::new(saved.as_ref().and_then(|s| s.validator.clone())),
+        direct: Mutex::default(),
+        meter: Mutex::new(Meter { samples: vec![], lanes: vec![], best: 0, normal: saved.as_ref().map_or(0, |s| s.normal), boosted: 0 }),
         segments: Mutex::new(saved.map(|s| s.segments).unwrap_or_default()),
         received: AtomicU64::new(0),
         active: AtomicUsize::new(0),
@@ -179,7 +221,6 @@ pub fn start(id: i64, params: Params, file: File) {
         alive: Mutex::new(Instant::now()),
         stop: AtomicBool::new(false),
         wake: Notify::new(),
-        meter: Mutex::new(Meter { samples: vec![], lanes: vec![], normal: 0, boosted: 0 }),
         params,
     });
     if let Some(old) = JOBS.lock().unwrap().insert(id, job.clone()) { old.halt() }
@@ -255,10 +296,13 @@ impl Job {
 
     fn save(&self) {
         let (Some(total), true) = (self.known_total(), self.resumable.load(Relaxed)) else { return };
+        // Before the segments are locked: `status` takes the two in this order.
+        let normal = self.meter.lock().unwrap().normal;
         let saved = Saved {
             total,
             validator: self.validator.lock().unwrap().clone(),
             segments: self.segments.lock().unwrap().clone(),
+            normal,
         };
         if let Ok(json) = serde_json::to_vec(&saved) { let _ = write_atomic(&self.params.state, &json); }
     }
@@ -335,11 +379,14 @@ impl Job {
                     self.total.store(total, Relaxed);
                     self.resumable.store(true, Relaxed);
                     *self.validator.lock().unwrap() = validator(&r);
-                    *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: total, busy: true, got: 0 }];
+                    *self.segments.lock().unwrap() = vec![Segment::new(0, total)];
                     let _ = self.file.set_len(total);
                 } else {
-                    self.segments.lock().unwrap()[index].busy = true;
+                    let mut segs = self.segments.lock().unwrap();
+                    segs[index].busy = true;
+                    segs[index].since = Some(Instant::now());
                 }
+                *self.direct.lock().unwrap() = Some(r.url().clone());
                 Ok((r, index))
             }
             // Range ignored, or `If-Range` says the file changed.
@@ -347,14 +394,14 @@ impl Job {
                 self.forget();
                 let len = r.content_length();
                 self.total.store(len.unwrap_or(u64::MAX), Relaxed);
-                *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: len.unwrap_or(u64::MAX), busy: true, got: 0 }];
+                *self.segments.lock().unwrap() = vec![Segment::new(0, len.unwrap_or(u64::MAX))];
                 let _ = self.file.set_len(0);
                 Ok((r, 0))
             }
             // An empty file has no byte 0 to ask for.
             StatusCode::RANGE_NOT_SATISFIABLE if from == 0 && r.headers().get(h::CONTENT_RANGE).is_some_and(|v| v == "bytes */0") => {
                 self.total.store(0, Relaxed);
-                *self.segments.lock().unwrap() = vec![Segment { start: 0, pos: 0, end: 0, busy: true, got: 0 }];
+                *self.segments.lock().unwrap() = vec![Segment::new(0, 0)];
                 Ok((r, 0))
             }
             s if s.is_server_error() || s == StatusCode::TOO_MANY_REQUESTS => Err(Fail::Retry(format!("server answered {s}"))),
@@ -367,12 +414,20 @@ impl Job {
         self.total.store(u64::MAX, Relaxed);
         self.resumable.store(false, Relaxed);
         *self.validator.lock().unwrap() = None;
+        *self.direct.lock().unwrap() = None;
+        self.meter.lock().unwrap().normal = 0;
         let _ = fs::remove_file(&self.params.state);
     }
 
     async fn request(&self, from: u64, to: Option<u64>) -> Result<Response, Fail> {
-        let mut r = net::download_client().get(&self.params.url);
-        for (k, v) in &self.params.headers { r = r.header(k, v) }
+        let direct = self.direct.lock().unwrap().clone();
+        // What is meant for the first host is not for another one.
+        let away = direct.as_ref().is_some_and(|d| reqwest::Url::parse(&self.params.url).is_ok_and(|u| u.origin() != d.origin()));
+        let mut r = match direct { Some(u) => net::download_client().get(u), None => net::download_client().get(&self.params.url) };
+        for (k, v) in &self.params.headers {
+            if away && ["cookie", "authorization"].iter().any(|s| k.eq_ignore_ascii_case(s)) { continue }
+            r = r.header(k, v);
+        }
         r = r.header(h::ACCEPT_ENCODING, "identity").header(h::RANGE, match to {
             Some(to) => format!("bytes={from}-{}", to - 1),
             None => format!("bytes={from}-"),
@@ -422,13 +477,28 @@ impl Job {
         let mut workers = tokio::task::JoinSet::new();
         workers.spawn(self.clone().worker(Some(first)));
 
-        // Let the first connection run alone so "normal" is a real number.
+        // Let the first connection run alone so "normal" is a real number: until
+        // two looks in a row agree. One that still gains speed is looked at longer.
         let measured = async {
+            // Known from before the pause.
+            if self.meter.lock().unwrap().normal > 0 { return }
+            let began = Instant::now();
             sleep(WARMUP).await;
-            let (t, b) = (Instant::now(), self.received.load(Relaxed));
-            sleep(BASELINE - WARMUP).await;
-            let speed = (self.received.load(Relaxed) - b) as f64 / t.elapsed().as_secs_f64();
-            self.meter.lock().unwrap().normal = speed as u64;
+            let mut looks: Vec<(Instant, u64)> = vec![(Instant::now(), self.received.load(Relaxed))];
+            loop {
+                sleep(LOOK).await;
+                looks.push((Instant::now(), self.received.load(Relaxed)));
+                let n = looks.len();
+                let steady = n > 2 && {
+                    let (a, b) = (rate(&looks[n - 3..n - 1]) as f64, rate(&looks[n - 2..]) as f64);
+                    a > 0. && (a - b).abs() < 0.15 * a
+                };
+                if steady || began.elapsed() >= BASELINE {
+                    let from = if steady { n - 3 } else { 1 };
+                    self.meter.lock().unwrap().normal = rate(&looks[from..]);
+                    return;
+                }
+            }
         };
         let mut last = Ok(());
         tokio::select! {
@@ -445,7 +515,12 @@ impl Job {
             while !self.stopped() && !self.transient.load(Relaxed) && workers.len() < self.limit.load(Relaxed) && self.has_work() {
                 workers.spawn(self.clone().worker(None));
             }
-            match workers.join_next().await {
+            let ended = tokio::select! {
+                r = workers.join_next() => r,
+                // Meanwhile one may have fallen behind.
+                () = sleep(TICK * 2), if workers.len() < self.limit.load(Relaxed) => continue,
+            };
+            match ended {
                 Some(Ok(Ok(()))) => {}
                 Some(Ok(Err(e))) => {
                     lost += 1;
@@ -463,26 +538,49 @@ impl Job {
     }
 
     fn has_work(&self) -> bool {
-        self.segments.lock().unwrap().iter().any(|s| {
-            let left = s.end - s.pos;
-            if s.busy { left >= 2 * MIN_SPLIT } else { left > 0 }
-        })
+        let (rates, best) = self.pace();
+        pick(&self.segments.lock().unwrap(), &rates, best).is_some()
     }
 
-    /// Takes an abandoned segment, or half of the largest busy one.
+    fn pace(&self) -> (Vec<Option<f64>>, u64) {
+        let m = self.meter.lock().unwrap();
+        (m.rates(), m.best)
+    }
+
+    /// Takes an abandoned segment, what a lagging connection still has to
+    /// fetch, or half of the largest busy segment.
     fn claim(&self) -> Option<usize> {
+        let (rates, best) = self.pace();
         let mut segs = self.segments.lock().unwrap();
-        if let Some(i) = segs.iter().position(|s| !s.busy && s.pos < s.end) {
-            segs[i].busy = true;
-            return Some(i);
-        }
-        let (i, left) = segs.iter().enumerate().map(|(i, s)| (i, s.end - s.pos)).max_by_key(|x| x.1)?;
-        if left < 2 * MIN_SPLIT { return None }
+        let (i, from, taken) = match pick(&segs, &rates, best)? {
+            Pick::Free(i) => {
+                segs[i].busy = true;
+                segs[i].since = Some(Instant::now());
+                return Some(i);
+            }
+            Pick::Split(i) => (i, segs[i].end - (segs[i].end - segs[i].pos) / 2, 0),
+            Pick::Take(i) => (i, segs[i].pos, segs[i].taken + 1),
+        };
         let end = segs[i].end;
-        let mid = end - left / 2;
-        segs[i].end = mid;
-        segs.push(Segment { start: mid, pos: mid, end, busy: true, got: 0 });
+        // Its connection notices, see `watch`.
+        segs[i].end = from;
+        segs.push(Segment { taken, ..Segment::new(from, end) });
         Some(segs.len() - 1)
+    }
+
+    /// Returns when connection `index` should no longer be waited for.
+    async fn watch(&self, index: usize) -> Result<(), Fail> {
+        let mut got = (0, Instant::now());
+        loop {
+            sleep(TICK).await;
+            if !self.resumable.load(Relaxed) { continue }
+            let s = self.segments.lock().unwrap()[index];
+            if s.pos >= s.end { return Ok(()) }
+            if s.got != got.0 { got = (s.got, Instant::now()) }
+            if got.1.elapsed() > SILENCE && self.alive.lock().unwrap().elapsed() < SILENCE / 3 {
+                return Err(Fail::Retry("the connection went silent".into()));
+            }
+        }
     }
 
     async fn worker(self: Arc<Self>, mut first: Option<(Response, usize)>) -> Result<(), String> {
@@ -503,10 +601,13 @@ impl Job {
             loop {
                 if self.stopped() { self.release(index); return Ok(()) }
                 let before = self.segments.lock().unwrap()[index].pos;
-                let r = match response.take() {
-                    Some(r) => self.receive(r, index).await,
-                    None => self.fetch(index).await,
+                let r = async {
+                    match response.take() {
+                        Some(r) => self.receive(r, index).await,
+                        None => self.fetch(index).await,
+                    }
                 };
+                let r = tokio::select! { r = r => r, r = self.watch(index) => r };
                 let seg = self.segments.lock().unwrap()[index];
                 match r {
                     Ok(()) if seg.pos >= seg.end => break,
@@ -541,10 +642,19 @@ impl Job {
 
     async fn fetch(&self, index: usize) -> Result<(), Fail> {
         let Segment { pos, end, .. } = self.segments.lock().unwrap()[index];
-        let r = self.request(pos, Some(end)).await?;
+        let r = self.request(pos, Some(end)).await.inspect_err(|_| *self.direct.lock().unwrap() = None)?;
+        // Such addresses are often good for some minutes only; ask for a new one.
+        if !matches!(r.status(), StatusCode::PARTIAL_CONTENT | StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE)
+            && self.direct.lock().unwrap().take().is_some_and(|d| d.as_str() != self.params.url)
+        {
+            return Err(Fail::Retry(format!("server answered {}", r.status())));
+        }
         match r.status() {
             StatusCode::PARTIAL_CONTENT => match content_range(&r) {
-                Some((start, total)) if start == pos && Some(total) == self.known_total() => self.receive(r, index).await,
+                Some((start, total)) if start == pos && Some(total) == self.known_total() => {
+                    *self.direct.lock().unwrap() = Some(r.url().clone());
+                    self.receive(r, index).await
+                }
                 _ => Err(Fail::Fatal("server sent the wrong range".into())),
             },
             // A full answer means the file changed; mixing versions would corrupt it.
@@ -628,6 +738,11 @@ impl Job {
                     if ticks > 4 {
                         let from = m.samples.len().saturating_sub(ticks as usize);
                         m.boosted = m.boosted.max(rate(&m.samples[from..]));
+                        let best = m.rates().into_iter().flatten().fold(0., f64::max) as u64;
+                        m.best = m.best.max(best);
+                        // One measured before a pause may be of another network.
+                        // Alone, a connection is no slower than among others.
+                        m.normal = m.normal.max(best).min(m.boosted.max(best));
                     }
                 }
             }
@@ -635,6 +750,17 @@ impl Job {
             sleep(TICK).await;
         }
     }
+}
+
+fn pick(segs: &[Segment], rates: &[Option<f64>], best: u64) -> Option<Pick> {
+    if let Some(i) = segs.iter().position(|s| !s.busy && s.pos < s.end) { return Some(Pick::Free(i)) }
+    let left = |s: &Segment| s.end - s.pos;
+    let slow = |i: usize| rates.get(i).copied().flatten().filter(|r| left(&segs[i]) as f64 > r * LONG);
+    // Longer each time, as it may be the line after all.
+    let lags = |i: usize| segs[i].since.is_some_and(|t| t.elapsed() > TRIAL * (1 << segs[i].taken.min(5))) && slow(i).is_some_and(|r| r * 4. < best as f64);
+    if let Some(i) = (0..segs.len()).filter(|i| left(&segs[*i]) > 0 && lags(*i)).max_by_key(|i| left(&segs[*i])) { return Some(Pick::Take(i)) }
+    let i = (0..segs.len()).max_by_key(|i| left(&segs[*i]))?;
+    (left(&segs[i]) >= 2 * if slow(i).is_some() { MIN_SPLIT_SLOW } else { MIN_SPLIT }).then_some(Pick::Split(i))
 }
 
 fn rate(samples: &[(Instant, u64)]) -> u64 {
@@ -670,7 +796,7 @@ mod tests {
     #[test]
     fn a_shared_line_gives_the_booster_no_credit() {
         let t = Instant::now();
-        let m = Meter { samples: vec![(t, 0), (t + Duration::from_secs(1), 400)], lanes: vec![vec![0; 4], vec![100; 4]], normal: 390, boosted: 400 };
+        let m = Meter { samples: vec![(t, 0), (t + Duration::from_secs(1), 400)], lanes: vec![vec![0; 4], vec![100; 4]], best: 0, normal: 390, boosted: 400 };
         assert_eq!(m.base(400), 390);
         // Each connection is held to 100, so three quarters are extra.
         assert_eq!(Meter { normal: 100, ..m }.base(400), 100);

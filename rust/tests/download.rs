@@ -26,6 +26,14 @@ struct Server {
     outage: Arc<AtomicUsize>,
     /// Extra milliseconds for every 16 KB.
     brake: Arc<AtomicUsize>,
+    /// This connection, counted from 1, crawls or goes silent.
+    crawls: Option<usize>,
+    silent: Option<usize>,
+    count: Arc<AtomicUsize>,
+    /// Every request head seen.
+    heads: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Answers 403 after this many requests.
+    good_for: usize,
     open: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
 }
@@ -36,7 +44,8 @@ impl Server {
         let data = (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect();
         Server {
             data: Arc::new(data), ranges: true, throttle: None, max_connections: 64, drop_after: None,
-            send_length: true, etag: "\"v1\"", outage: Arc::default(), brake: Arc::default(), open: Arc::default(), peak: Arc::default(),
+            send_length: true, etag: "\"v1\"", outage: Arc::default(), brake: Arc::default(), crawls: None, silent: None,
+            count: Arc::default(), heads: Arc::default(), good_for: usize::MAX, open: Arc::default(), peak: Arc::default(),
         }
     }
 
@@ -59,6 +68,8 @@ impl Server {
     }
 
     async fn serve(&self, mut c: TcpStream, n: usize) -> std::io::Result<()> {
+        let number = self.count.fetch_add(1, SeqCst) + 1;
+        let throttle = if self.crawls == Some(number) { Some(30 * 1024) } else { self.throttle };
         loop {
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
@@ -66,6 +77,8 @@ impl Server {
             }
             let head = String::from_utf8(head).unwrap().to_lowercase();
             if self.outage.load(SeqCst) != 0 { return Ok(()) }
+            let asked = { let mut h = self.heads.lock().unwrap(); h.push(head.clone()); h.len() };
+            if asked > self.good_for { c.write_all(b"HTTP/1.1 403 Expired\r\nContent-Length: 0\r\n\r\n").await?; continue }
             if n > self.max_connections {
                 return c.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
             }
@@ -90,8 +103,9 @@ impl Server {
                 if self.outage.load(SeqCst) != 0 { return Ok(()) }
                 if self.drop_after.is_some_and(|d| i * 16 * 1024 >= d) { return Ok(()) }
 
+                if self.silent == Some(number) && i >= 40 { sleep(Duration::from_secs(600)).await }
                 c.write_all(chunk).await?;
-                if let Some(rate) = self.throttle {
+                if let Some(rate) = throttle {
                     let due = Duration::from_secs_f64(((i + 1) * 16 * 1024) as f64 / rate as f64);
                     sleep(due.saturating_sub(start.elapsed())).await;
                 }
@@ -357,4 +371,74 @@ async fn reports_a_dead_server() {
     assert_eq!(end.phase, Phase::Failed);
     assert!(end.transient);
     assert!(end.error.is_some());
+}
+
+/// The end of a download must not hang on its worst connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_connection_is_not_waited_for() {
+    for (crawls, silent) in [(Some(3), None), (None, Some(3)), (Some(1), None)] {
+        let s = Server { throttle: Some(2 * MB), crawls, silent, ..Server::new(24 * MB) };
+        let url = s.start().await;
+        let c = Case::new();
+        let t = Instant::now();
+        c.begin(&url, 6);
+        let end = c.end().await;
+        assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+        assert!(c.matches(&s.data));
+        assert_eq!(end.segments.iter().map(|s| s[2] - s[0]).sum::<u64>(), 24 * MB as u64);
+        assert!(t.elapsed() < Duration::from_secs(9), "{crawls:?} {silent:?} took {:?}", t.elapsed());
+    }
+}
+
+/// When every connection is slow, none is dropped for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_for_all_is_left_alone() {
+    let s = Server { throttle: Some(96 * 1024), ..Server::new(3 * MB) };
+    let url = s.start().await;
+    let c = Case::new();
+    let t = Instant::now();
+    c.begin(&url, 4);
+    let end = c.end().await;
+    assert_eq!(end.phase, Phase::Done);
+    assert!(c.matches(&s.data));
+    assert!(s.count.load(SeqCst) < 12, "{} connections", s.count.load(SeqCst));
+    assert!(t.elapsed() < Duration::from_secs(13), "{:?}", t.elapsed());
+    // What one connection does is told as it is, though measured for less long.
+    let true_speed = 96. * 1024.;
+    assert!((end.normal as f64 / true_speed - 1.).abs() < 0.3, "{}", end.normal);
+}
+
+/// Sent on once, not for every connection; asked again when that address runs
+/// out; and what is for the first host stays with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_is_followed_once() {
+    let s = Server { throttle: Some(2 * MB), good_for: 9, ..Server::new(24 * MB) };
+    let there = s.start().await;
+    let l = TcpListener::bind("127.0.0.2:0").await.unwrap();
+    let from = l.local_addr().unwrap();
+    let sent = Arc::new(AtomicUsize::new(0));
+    tokio::spawn({
+        let (sent, heads) = (sent.clone(), s.heads.clone());
+        async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                let mut b = [0; 4096];
+                while let Ok(n) = c.read(&mut b).await && n > 0 {
+                    assert!(String::from_utf8_lossy(&b[..n]).to_lowercase().contains("cookie: a=1"));
+                    // A new address is good again.
+                    if sent.fetch_add(1, SeqCst) > 0 { heads.lock().unwrap().clear() }
+                    let _ = c.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {there}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
+                }
+            }
+        }
+    });
+    let c = Case::new();
+    let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&c.path).unwrap();
+    let headers = [("Cookie", "a=1"), ("User-Agent", "x")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+    download::start(c.id, Params { url: format!("http://{from}/file"), headers, connections: 12, state: c.state.clone(), patience: 60 }, file);
+    let end = c.end().await;
+    assert_eq!(end.phase, Phase::Done, "{:?}", end.error);
+    assert!(c.matches(&s.data));
+    assert!((2..8).contains(&sent.load(SeqCst)), "{}", sent.load(SeqCst));
+    let heads = s.heads.lock().unwrap();
+    assert!(heads.iter().all(|h| !h.contains("cookie") && h.contains("user-agent: x")));
 }

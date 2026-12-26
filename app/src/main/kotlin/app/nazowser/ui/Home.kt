@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +84,7 @@ import app.nazowser.core.Settings
 import app.nazowser.core.Stats
 import app.nazowser.core.tr
 import app.nazowser.web.Blocker
+import app.nazowser.web.Near
 import app.nazowser.web.hostOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -189,7 +192,7 @@ fun Home(p: Prefs, onStats: (Boolean) -> Unit, onOpen: (String) -> Unit) {
                     if (lifted) { translationX = offset.x; translationY = offset.y }
                     scaleX = scale; scaleY = scale
                 },
-                onRemove = { Db.removeDial(d.id) }, onClick = { if (editing) dialog = d else onOpen(d.url) },
+                onRemove = { Db.removeDial(d.id) }, onTouch = { if (!editing) Near.to(d.url) }, onClick = { if (editing) dialog = d else onOpen(d.url) },
             ) { SiteIcon(d.url, d.title, p.dialSize.dp, if (d.color != 0) d.color else dialColor(d.url)) }
         }
         item("add") {
@@ -217,10 +220,17 @@ private fun RowScope.Fact(icon: ImageVector, value: String, about: String, color
         }
     }
 
+/** The moment a finger comes down, whatever it goes on to do. */
 @Composable
-private fun Tile(dp: Int, label: String, editing: Boolean, modifier: Modifier = Modifier, onRemove: () -> Unit, onClick: () -> Unit, icon: @Composable () -> Unit) {
+private fun Modifier.onTouch(then: () -> Unit): Modifier {
+    val now by rememberUpdatedState(then)
+    return pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); now() } }
+}
+
+@Composable
+private fun Tile(dp: Int, label: String, editing: Boolean, modifier: Modifier = Modifier, onRemove: () -> Unit, onTouch: () -> Unit = {}, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(24.dp)).clickable(onClickLabel = if (editing) tr("Edit", "Ubah") else tr("Open", "Buka"), onClick = onClick).padding(vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(24.dp)).onTouch(onTouch).clickable(onClickLabel = if (editing) tr("Edit", "Ubah") else tr("Open", "Buka"), onClick = onClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(dp.dp)) {

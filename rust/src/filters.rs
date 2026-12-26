@@ -68,8 +68,10 @@ pub fn preprocess(text: &str) -> String {
 
 fn resources(json: &[u8]) -> io::Result<Vec<Resource>> { serde_json::from_slice(json).map_err(io::Error::other) }
 
-/// Parses every `*.txt` in `dir`.
-pub fn compile(dir: &Path) -> io::Result<Engine> {
+/// Parses every `*.txt` in `dir`. Rules that [`Starts`] looks up are given
+/// apart: the engine would go through all of them for every page and frame.
+pub fn compile(dir: &Path) -> io::Result<(Engine, Vec<String>)> {
+    let mut starts = BTreeSet::new();
     let mut set = FilterSet::new(false);
     let mut files: Vec<_> = fs::read_dir(dir)?.filter_map(|e| Some(e.ok()?.path())).collect();
     files.sort();
@@ -80,11 +82,14 @@ pub fn compile(dir: &Path) -> io::Result<Engine> {
         if name.starts_with(HOSTS_PREFIX) { continue }
         let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
         let permissions = if name.starts_with(TRUSTED_PREFIX) { TRUSTED } else { PermissionMask::default() };
-        set.add_filter_list(preprocess(&text), ParseOptions { permissions, ..Default::default() });
+        let text = preprocess(&text);
+        let (apart, rest): (Vec<_>, Vec<_>) = text.lines().partition(|l| l.strip_prefix("##").is_some_and(Starts::plain));
+        starts.extend(apart.into_iter().map(|l| l[2..].to_owned()));
+        set.add_filter_list(rest.join("\n"), ParseOptions { permissions, ..Default::default() });
     }
     set.add_filter_list(OWN.into(), ParseOptions::default());
     if !any { return Err(io::Error::new(io::ErrorKind::NotFound, "no filter lists")) }
-    Ok(Engine::new_with_filter_set(set))
+    Ok((Engine::new_with_filter_set(set), starts.into_iter().collect()))
 }
 
 /// The lists that only name hosts.
@@ -106,13 +111,16 @@ const LISTS: &str = "lists";
 const RESOURCES: &str = "resources.json";
 const ENGINE_FILE: &str = "engine.dat";
 const HOSTS_FILE: &str = "hosts.dat";
+const STARTS_FILE: &str = "starts.txt";
 
 /// What decides, all swapped at once when the lists change.
 struct Loaded { engine: Engine, hosts: Hosts, starts: Starts }
 
-fn install(dir: &Path, mut engine: Engine, hosts: Hosts) -> io::Result<()> {
+fn install(dir: &Path, mut engine: Engine, hosts: Hosts, starts: Vec<String>) -> io::Result<()> {
     engine.use_resources(resources(&fs::read(dir.join(RESOURCES))?)?);
-    let starts = Starts::new(engine.url_cosmetic_resources("https://nowhere.invalid/").hide_selectors);
+    // What an older version, or a rule too odd for `plain`, left in there.
+    let left = engine.url_cosmetic_resources("https://nowhere.invalid/").hide_selectors;
+    let starts = Starts::new(starts.into_iter().chain(left));
     LOADED.store(Some(Arc::new(Loaded { engine, hosts, starts })));
     Ok(())
 }
@@ -122,7 +130,8 @@ pub fn load(dir: &Path) -> io::Result<()> {
     let mut engine = Engine::default();
     engine.deserialize(&fs::read(dir.join(ENGINE_FILE))?).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let hosts = Hosts::from_bytes(&fs::read(dir.join(HOSTS_FILE)).unwrap_or_default());
-    install(dir, engine, hosts)
+    let starts = fs::read_to_string(dir.join(STARTS_FILE)).unwrap_or_default();
+    install(dir, engine, hosts, starts.lines().map(str::to_owned).collect())
 }
 
 /// Unpacks the lists that came with this version of the app and compiles
@@ -147,14 +156,14 @@ pub async fn update(dir: &Path, sources: &[(String, String)]) -> io::Result<()> 
 
 fn rebuild(dir: &Path) -> io::Result<()> {
     let lists = dir.join(LISTS);
-    let engine = compile(&lists)?;
+    let (engine, starts) = compile(&lists)?;
     let hosts = hosts(&lists)?;
-    for (file, bytes) in [(HOSTS_FILE, hosts.to_bytes()), (ENGINE_FILE, engine.serialize())] {
+    for (file, bytes) in [(HOSTS_FILE, hosts.to_bytes()), (STARTS_FILE, starts.join("\n").into_bytes()), (ENGINE_FILE, engine.serialize())] {
         let tmp = dir.join(file).with_extension("tmp");
         fs::write(&tmp, bytes)?;
         fs::rename(&tmp, dir.join(file))?;
     }
-    install(dir, engine, hosts)
+    install(dir, engine, hosts, starts)
 }
 
 /// Puts the rules in `lists` to work without the lists of hosts, for the tool
@@ -162,7 +171,8 @@ fn rebuild(dir: &Path) -> io::Result<()> {
 pub fn activate(lists: &Path, resources: &str, dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::copy(resources, dir.join(RESOURCES))?;
-    install(dir, compile(lists)?, Hosts::default())
+    let (engine, starts) = compile(lists)?;
+    install(dir, engine, Hosts::default(), starts)
 }
 
 /// Turns blocking off, e.g. when every list is disabled.
@@ -224,6 +234,12 @@ impl Starts {
         s
     }
 
+    /// A rule that hides what it names and does nothing else, in words the
+    /// engine would hand on as they are.
+    fn plain(rule: &str) -> bool {
+        Self::parse(rule).is_some() && rule.split_once("=\"").and_then(|(_, r)| r.split_once('"')).is_some_and(|(_, rest)| !rest.contains(':'))
+    }
+
     /// Of `a[href^="x"]…`, that an element must have a `href` beginning with
     /// `x`. The browser still judges the whole rule, so this may be too wide,
     /// as with upper and lower case, but not too narrow.
@@ -258,6 +274,17 @@ pub struct Cosmetics {
     pub longest: usize,
 }
 
+/// uBO's scriptlets expect these globals; without them the first one to run on
+/// a page throws. The function keeps their names from the page.
+fn wrap(script: String) -> String {
+    if script.is_empty() { script } else { format!("(() => {{\nconst scriptletGlobals = {{}};\n{script}\n}})();") }
+}
+
+/// Only the scripts of [`cosmetics`], which have to be there before the page.
+pub fn scriptlets(url: &str) -> String {
+    LOADED.load().as_ref().map(|l| wrap(l.engine.url_cosmetic_resources(url).injected_script)).unwrap_or_default()
+}
+
 pub fn cosmetics(url: &str) -> Cosmetics {
     let guard = LOADED.load();
     let Some(l) = guard.as_ref() else { return Cosmetics::default() };
@@ -278,11 +305,7 @@ pub fn cosmetics(url: &str) -> Cosmetics {
     }
     Cosmetics {
         css,
-        // uBO's scriptlets expect these globals; without them the first one to
-        // run on a page throws. The function keeps their names from the page.
-        script: if r.injected_script.is_empty() { String::new() } else {
-            format!("(() => {{\nconst scriptletGlobals = {{}};\n{}\n}})();", r.injected_script)
-        },
+        script: wrap(r.injected_script),
         procedural,
         exceptions: r.exceptions.into_iter().collect(),
         generic: !r.generichide,
