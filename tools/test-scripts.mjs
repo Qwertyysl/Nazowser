@@ -50,8 +50,8 @@ const open = async (inject, page) => {
         await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => {
             m = JSON.parse(m); sent.push(m);
             const say = o => setTimeout(() => port.onmessage({ data: JSON.stringify(o) }));
-            if (m.t === 'page') say({ t: 'cosmetics', css: '.iklan{display:none!important}', procedural: [], generic: true, exceptions: [] });
-            if (m.t === 'generic') say({ t: 'css', css: '' });
+            if (m.t === 'page') say({ t: 'cosmetics', css: '.iklan{display:none!important}', procedural: [], generic: true, exceptions: [], longest: 30 });
+            if (m.t === 'generic') say({ t: 'css', css: m.starts[0].some(h => h.startsWith('https://slot.example/')) ? '[href^="https://slot.example/"]{display:none!important}\\n' : '' });
             if (m.t === 'segments') say({ t: 'segments', id: m.id, list: [ { start: 2, end: 20, category: 'sponsor' }, { start: 21, end: 30, category: 'intro' } ] });
         } }; globalThis.nazo = port;`);
         for (const s of [ withConfig(js('page')), withConfig(js('content')), scriptlets(new URL(page).host) ]) await p.addInitScript({ content: s });
@@ -94,6 +94,27 @@ const checks = {
         const { p } = await open(true, watch);
         await p.waitForFunction(() => getComputedStyle(document.querySelector('.iklan')).display === 'none', null, { timeout: 5000 });
         assert.equal(await p.evaluate(() => typeof nazo), 'undefined');
+    },
+    async 'links to ads hide by what the engine says, each asked about once'() {
+        const { p } = await open(true, watch);
+        const gone = id => p.waitForFunction(id => { const e = document.getElementById(id); return e && !e.offsetHeight; }, id, { timeout: 3000, polling: 20 });
+        const add = (id, href) => p.evaluate(([ id, href ]) => {
+            const d = document.createElement('div');
+            d.innerHTML = `<a id=${id} href="${href}" title="Buka laman ini sekarang juga dan menang">x</a>`;
+            document.body.append(d);
+        }, [ id, href ]);
+        await add('a1', 'https://slot.example/satu');
+        await gone('a1');
+        // A harmless link that turns into one.
+        await add('a2', 'https://baik.example/');
+        await p.waitForTimeout(1300);
+        assert.ok(await p.evaluate(() => document.getElementById('a2').offsetHeight > 0));
+        await p.evaluate(() => { document.getElementById('a2').href = 'https://slot.example/dua'; });
+        await gone('a2');
+        const asked = await p.evaluate(() => sent.filter(m => m.t === 'generic').map(m => m.starts));
+        const all = i => asked.flatMap(s => s[i]);
+        for (const i of [ 0, 1, 2 ]) assert.equal(new Set(all(i)).size, all(i).length, 'nothing twice');
+        assert.deepEqual(all(1), [ 'Buka laman ini sekarang juga d' ], 'no more than the rules need');
     },
     async 'sponsor and intro are skipped once'() {
         const { p } = await open(true, watch);

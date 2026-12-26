@@ -1,6 +1,8 @@
 pub mod dns;
 pub mod download;
 pub mod filters;
+pub mod habits;
+pub mod hosts;
 mod ffi;
 pub mod net;
 pub mod proxy;

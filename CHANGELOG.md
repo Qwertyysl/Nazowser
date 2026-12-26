@@ -2,6 +2,15 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.5
+
+- Pages get a tenth of the hiding rules they got before. The rest is looked up by the Rust core for what the page really holds, so long pages show with less work
+- Your own DNS answers at once: known addresses are used while new ones are fetched, no time is lost on IPv6 where there is none, and an address that is dead is passed over
+- Nazowser learns which other sites a site needs and connects to them while the page is still on its way. This stays on the phone and goes with Clear browsing data
+- After an update of the app the rules you have serve until the new ones are ready
+- 62,000 more ad and tracker hosts are blocked, from HaGeZi Light, also those of phone makers and apps
+- What is blocked now fails like a host that is not there, instead of getting an empty answer
+
 ## 0.2.4
 
 - Passwords: after you sign in to a site, Nazowser offers to keep the password, and one tap fills it in the next time. They stay encrypted in the app, never in an account or a backup. See, add, change and delete them in Settings, Passwords, behind your screen lock

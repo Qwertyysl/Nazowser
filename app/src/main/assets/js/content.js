@@ -13,12 +13,13 @@
     // ---- Hiding page elements ------------------------------------------
 
     let sheet = null;
+    const rules = new Set();
     const addCss = css => {
         if (!css) return;
         // Constructed sheets are not subject to the page's CSP.
         sheet = sheet ?? new CSSStyleSheet();
         for (const rule of css.split('\n')) {
-            if (rule) try { sheet.insertRule(rule, sheet.cssRules.length); } catch {}
+            if (rule && !rules.has(rule)) try { rules.add(rule); sheet.insertRule(rule, sheet.cssRules.length); } catch {}
         }
         if (!document.adoptedStyleSheets.includes(sheet)) {
             document.adoptedStyleSheets = [ ...document.adoptedStyleSheets, sheet ];
@@ -76,40 +77,66 @@
         else e.style.setProperty('display', 'none', 'important');
     };
 
-    let procedural = [], generic = false, exceptions = [];
-    const seen = new Set();
-    let queued = false, sentAt = 0;
+    let procedural = [], generic = false, exceptions = [], longest = 0;
+    const seen = new Set(), starts = [ 'href', 'title', 'alt' ];
+    const marked = '[class],[id],' + starts.map(a => `[${a}]`).join();
+    // What has not been looked at yet, and whether that goes for all it holds.
+    let fresh = new Map([ [ document, true ] ]);
+    let queued = false, sentAt = -1000;
     const scan = () => {
         queued = false;
         sentAt = performance.now();
         for (const f of procedural) {
             try { for (const e of select(f.selector)) act(e, f.action); } catch {}
         }
+        const roots = fresh;
+        fresh = new Map();
         if (!generic) return;
-        const classes = [], ids = [];
-        for (const e of document.querySelectorAll('[class],[id]')) {
-            if (e.id && !seen.has('#' + e.id)) { seen.add('#' + e.id); ids.push(e.id); }
-            for (const c of e.classList) if (!seen.has(c)) { seen.add(c); classes.push(c); }
+        const classes = [], ids = [], begins = [ [], [], [] ];
+        const note = (key, list, value) => { if (!seen.has(key)) { seen.add(key); list.push(value); } };
+        const look = e => {
+            if (e.id) note('#' + e.id, ids, e.id);
+            for (const c of e.classList) note(c, classes, c);
+            for (let i = 0; i < 3; i++) {
+                const v = e.getAttribute(starts[i])?.slice(0, longest);
+                if (v?.length > 2) note(i + ' ' + v, begins[i], v);
+            }
+        };
+        for (const [ root, deep ] of roots) {
+            if (root !== document) {
+                // Its parent, new as well, brings it along.
+                if (!root.isConnected || roots.get(root.parentNode)) continue;
+                look(root);
+            }
+            if (deep && root.firstElementChild) root.querySelectorAll(marked).forEach(look);
         }
-        if (classes.length || ids.length) send({ t: 'generic', classes, ids, exceptions });
+        if (seen.size > 50000) seen.clear();
+        if (classes.length || ids.length || begins.some(b => b.length)) send({ t: 'generic', classes, ids, starts: begins, exceptions });
     };
-    // Changes are batched, so a busy page costs at most one scan per second.
+    // Changes are batched: often while the page is coming in, so that nothing
+    // shows that is hidden a moment later, then at most once per second.
     const queue = () => {
         if (queued) return;
         queued = true;
-        setTimeout(() => requestIdleCallback(scan, { timeout: 500 }), Math.max(50, 1000 - (performance.now() - sentAt)));
+        const gap = document.readyState === 'loading' ? 200 : 1000;
+        setTimeout(() => requestIdleCallback(scan, { timeout: 200 }), Math.max(50, gap - (performance.now() - sentAt)));
+    };
+    const changed = records => {
+        for (const r of records) {
+            if (r.type === 'attributes') { if (!fresh.has(r.target)) fresh.set(r.target, false); }
+            else for (const n of r.addedNodes) if (n.nodeType === 1) fresh.set(n, true);
+        }
+        // A page rewritten from end to end is faster to go through once.
+        if (fresh.size > 5000) fresh = new Map([ [ document, true ] ]);
+        if (fresh.size || procedural.length) queue();
     };
 
     const onCosmetics = m => {
         addCss(m.css);
-        ({ procedural, generic, exceptions } = m);
+        ({ procedural, generic, exceptions, longest } = m);
         if (!generic && !procedural.length) return;
-        const go = () => {
-            scan();
-            new MutationObserver(queue).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'class', 'id' ] });
-        };
-        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true });
-        else go();
+        new MutationObserver(changed).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'class', 'id', ...starts ] });
+        scan();
     };
 
     // ---- Media state for the notification and background playback -------

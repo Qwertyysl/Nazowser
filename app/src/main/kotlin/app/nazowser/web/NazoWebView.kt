@@ -280,6 +280,14 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         val u = Uri.parse(url)
         val host = u.host ?: return
         register("${u.scheme}://$host" + if (u.port > 0) ":${u.port}" else "")
+        // The way to the other sites it takes its pictures and scripts from is
+        // made while the page itself is still on its way.
+        Tabs.work({ Native.expect(url)?.takeIf { it.length > 2 }?.also { if (!has(WebViewFeature.PRECONNECT)) Native.warm(it) } }) { sites ->
+            if (sites != null && !gone && has(WebViewFeature.PRECONNECT)) runCatching {
+                val profile = if (has(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(this) else return@runCatching
+                org.json.JSONArray(sites).let { a -> for (i in 0 until a.length()) profile.preconnect(a.getString(i)) }
+            }
+        }
     }
 
     private fun register(origin: String) {

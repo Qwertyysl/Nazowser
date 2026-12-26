@@ -4,7 +4,7 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 
 ## Apa yang ada
 
-- **Sekat iklan dan penjejak** dengan enjin [adblock-rust](https://github.com/brave/adblock-rust) dan senarai uBlock Origin, EasyList, EasyPrivacy dan ABPindo. Jumlah yang disekat ditunjuk untuk setiap laman dan keseluruhan.
+- **Sekat iklan dan penjejak** dengan enjin [adblock-rust](https://github.com/brave/adblock-rust) dan senarai uBlock Origin, EasyList, EasyPrivacy, ABPindo dan HaGeZi Light. Jumlah yang disekat ditunjuk untuk setiap laman dan keseluruhan.
 - **YouTube**: iklan dibuang, intro / penaja dilangkau (data [SponsorBlock](https://sponsor.ajay.app)), audio terus main bila browser ditutup dari senarai app.
 - **Muat turun** 1 hingga 16 sambungan, kelajuan asal + tambahan booster ditunjuk secara langsung, sambung semula sendiri bila rangkaian putus. Bila siap, tempohnya ditunjuk dengan butang Open.
 - **DNS** sendiri (DoH, DoT atau biasa) dengan bacaan ms secara langsung; yang paling laju di atas.
@@ -63,6 +63,7 @@ GPL-3.0 (lihat `LICENSE`), kerana scriptlet dan senarai uBlock Origin disertakan
 - [uBlock Origin](https://github.com/gorhill/uBlock) dan [uAssets](https://github.com/uBlockOrigin/uAssets), GPL-3.0
 - [EasyList dan EasyPrivacy](https://easylist.to), GPL-3.0 / CC BY-SA 3.0
 - [ABPindo](https://github.com/ABPindo/indonesianadblockrules), GPL-3.0 / CC BY-SA
+- [HaGeZi DNS Blocklists](https://github.com/hagezi/dns-blocklists) (Light), GPL-3.0
 - [adblock-rust](https://github.com/brave/adblock-rust), MPL-2.0
 - [SponsorBlock](https://github.com/ajayyy/SponsorBlock), data CC BY-NC-SA 4.0
 - [Hickory DNS](https://github.com/hickory-dns/hickory-dns), [reqwest](https://github.com/seanmonstar/reqwest), [rustls](https://github.com/rustls/rustls), [Tokio](https://tokio.rs), Apache-2.0 / MIT

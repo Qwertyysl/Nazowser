@@ -12,6 +12,14 @@ object Native {
     @JvmStatic external fun cosmetics(url: String): String?
     @JvmStatic external fun genericCss(query: String): String?
 
+    /** [url] is about to open: a JSON list of the sites its site has always needed. */
+    @JvmStatic external fun expect(url: String): String?
+    /** Finds the way to them, as far as the engine cannot. */
+    @JvmStatic external fun warm(origins: String)
+    @JvmStatic external fun loadHabits(file: String)
+    @JvmStatic external fun saveHabits(file: String)
+    @JvmStatic external fun forgetHabits()
+
     /** Returns an error message, or `null`. Pass `null` for the system's DNS. */
     @JvmStatic external fun setDns(server: String?): String?
     @JvmStatic external fun resetDns(): String?

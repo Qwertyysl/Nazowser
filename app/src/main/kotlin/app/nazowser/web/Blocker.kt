@@ -14,6 +14,8 @@ import app.nazowser.core.Stats
 import app.nazowser.core.tr
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -63,8 +65,13 @@ object Blocker {
         val a = JSONArray(context.assets.open("filters.json").use { it.readBytes().decodeToString() })
         lists = List(a.length()) { a.getJSONObject(it).run { FilterList(getString("id"), getString("name"), getString("url")) } }
         scope.launch {
+            Native.loadHabits("$dir/habits.json")
             val version = BuildConfig.VERSION_CODE.toLong()
-            if (Settings.mark("filtersVersion") != version || !Native.loadFilters(dir)) {
+            // After an update the old rules serve until the new ones are ready,
+            // which can take a phone seconds.
+            val old = Native.loadFilters(dir)
+            if (old) ready.complete(Unit)
+            if (!old || Settings.mark("filtersVersion") != version) {
                 val bundle = context.assets.open("filters.br").use { it.readBytes() }
                 if (Native.unpackFilters(dir, bundle, enabled().joinToString(",") { it.id }) == null) Settings.mark("filtersVersion", version)
             }
@@ -106,9 +113,13 @@ object Blocker {
         total.value += 1
         if (unsaved.incrementAndGet() >= 50) flush()
     }
+    /** Forgets which sites need which, see `rust/src/habits.rs`. */
+    fun forget() { Native.forgetHabits(); saveHabits() }
+    private fun saveHabits() { scope.launch { Native.saveHabits("$dir/habits.json") } }
     fun resetTotal() { total.value = 0; unsaved.set(0); Settings.update { copy(blockedTotal = 0) } }
     fun flush() {
         Stats.flush()
+        saveHabits()
         if (unsaved.getAndSet(0) > 0) Settings.update { copy(blockedTotal = total.value) }
     }
 
@@ -127,7 +138,13 @@ object Blocker {
             val verdict = Native.check(url, source, kind ?: "script") ?: if (kind == null) Native.check(url, source, "xhr") else null
             if (verdict != null) {
                 count(tab, kind ?: "other", url)
-                return if (verdict.isEmpty()) blocked() else replacement(verdict)
+                return when {
+                    // A frame would show the engine's error page.
+                    kind == "sub_frame" -> if (verdict.isEmpty()) blocked() else replacement(verdict)
+                    // Asking for the head alone is asking whether the host is there.
+                    verdict.isEmpty() || r.method == "HEAD" -> failed()
+                    else -> replacement(verdict)
+                }
             }
         }
         val saver = saverFor(page)
@@ -168,7 +185,7 @@ object Blocker {
         val opener = tab?.popupOf
         val bad = Native.check(url, url, "document") != null ||
             // A pop-up is judged like a frame of the page that opened it.
-            (opener != null && active(opener) && Native.check(url, opener, "sub_frame") != null)
+            (opener != null && active(opener) && Native.check(url, opener, "popup") != null)
         if (!bad) return null
         count(tab, if (opener != null) "popup" else "document", url)
         if (opener != null) { tab.closePopup(); return blocked() }
@@ -215,7 +232,16 @@ object Blocker {
 
     private fun Map<String, String>.find(name: String): String? = this[name] ?: entries.find { it.key.equals(name, true) }?.value
 
-    /** Looks like a refused connection, so pages take their error path. */
+    /**
+     * No answer at all, as from a host that is not there: a stream that cannot
+     * even say how long it is makes the engine give up before the headers.
+     */
+    private fun failed() = WebResourceResponse("text/plain", "utf-8", object : InputStream() {
+        override fun available(): Int = throw IOException("blocked")
+        override fun read(): Int = throw IOException("blocked")
+    })
+
+    /** An empty page. */
     private fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
     private fun replacement(data: String): WebResourceResponse {

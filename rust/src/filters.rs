@@ -1,7 +1,7 @@
 //! Ad and tracker blocking on top of Brave's `adblock` engine, using uBlock
 //! Origin's lists and scriptlets.
 
-use std::{collections::{BTreeMap, HashSet}, fs, io, path::Path, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet, HashMap, HashSet}, fs, io, path::Path, sync::Arc};
 
 use adblock::{
     Engine,
@@ -13,10 +13,14 @@ use adblock::{
 use arc_swap::ArcSwapOption;
 use serde::{Deserialize, Serialize};
 
-static ENGINE: ArcSwapOption<Engine> = ArcSwapOption::const_empty();
+use crate::hosts::Hosts;
+
+static LOADED: ArcSwapOption<Loaded> = ArcSwapOption::const_empty();
 
 /// Lists whose file name starts with this may use uBO's `trusted-*` scriptlets.
 const TRUSTED_PREFIX: &str = "ublock-";
+/// Lists of hosts only, see [`Hosts`].
+pub const HOSTS_PREFIX: &str = "hosts-";
 const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 
 /// uBO has this rule for www.youtube.com. Its rules for the other hosts only
@@ -72,14 +76,26 @@ pub fn compile(dir: &Path) -> io::Result<Engine> {
     let mut any = false;
     for path in files.iter().filter(|p| p.extension().is_some_and(|e| e == "txt")) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
+        any = true;
+        if name.starts_with(HOSTS_PREFIX) { continue }
         let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
         let permissions = if name.starts_with(TRUSTED_PREFIX) { TRUSTED } else { PermissionMask::default() };
         set.add_filter_list(preprocess(&text), ParseOptions { permissions, ..Default::default() });
-        any = true;
     }
     set.add_filter_list(OWN.into(), ParseOptions::default());
     if !any { return Err(io::Error::new(io::ErrorKind::NotFound, "no filter lists")) }
     Ok(Engine::new_with_filter_set(set))
+}
+
+/// The lists that only name hosts.
+fn hosts(dir: &Path) -> io::Result<Hosts> {
+    let mut texts = Vec::new();
+    for path in fs::read_dir(dir)?.filter_map(|e| Some(e.ok()?.path())) {
+        if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(HOSTS_PREFIX)) && path.extension().is_some_and(|e| e == "txt") {
+            texts.push(fs::read_to_string(path)?);
+        }
+    }
+    Ok(Hosts::parse(texts.iter().map(String::as_str)))
 }
 
 /// What ships in the APK: brotli-compressed JSON.
@@ -89,10 +105,15 @@ pub struct Bundle { pub resources: String, pub lists: BTreeMap<String, String> }
 const LISTS: &str = "lists";
 const RESOURCES: &str = "resources.json";
 const ENGINE_FILE: &str = "engine.dat";
+const HOSTS_FILE: &str = "hosts.dat";
 
-fn install(dir: &Path, mut engine: Engine) -> io::Result<()> {
+/// What decides, all swapped at once when the lists change.
+struct Loaded { engine: Engine, hosts: Hosts, starts: Starts }
+
+fn install(dir: &Path, mut engine: Engine, hosts: Hosts) -> io::Result<()> {
     engine.use_resources(resources(&fs::read(dir.join(RESOURCES))?)?);
-    ENGINE.store(Some(Arc::new(engine)));
+    let starts = Starts::new(engine.url_cosmetic_resources("https://nowhere.invalid/").hide_selectors);
+    LOADED.store(Some(Arc::new(Loaded { engine, hosts, starts })));
     Ok(())
 }
 
@@ -100,7 +121,8 @@ fn install(dir: &Path, mut engine: Engine) -> io::Result<()> {
 pub fn load(dir: &Path) -> io::Result<()> {
     let mut engine = Engine::default();
     engine.deserialize(&fs::read(dir.join(ENGINE_FILE))?).map_err(|e| io::Error::other(format!("{e:?}")))?;
-    install(dir, engine)
+    let hosts = Hosts::from_bytes(&fs::read(dir.join(HOSTS_FILE)).unwrap_or_default());
+    install(dir, engine, hosts)
 }
 
 /// Unpacks the lists that came with this version of the app and compiles
@@ -124,15 +146,27 @@ pub async fn update(dir: &Path, sources: &[(String, String)]) -> io::Result<()> 
 }
 
 fn rebuild(dir: &Path) -> io::Result<()> {
-    let engine = compile(&dir.join(LISTS))?;
-    let (file, tmp) = (dir.join(ENGINE_FILE), dir.join("engine.tmp"));
-    fs::write(&tmp, engine.serialize())?;
-    fs::rename(&tmp, file)?;
-    install(dir, engine)
+    let lists = dir.join(LISTS);
+    let engine = compile(&lists)?;
+    let hosts = hosts(&lists)?;
+    for (file, bytes) in [(HOSTS_FILE, hosts.to_bytes()), (ENGINE_FILE, engine.serialize())] {
+        let tmp = dir.join(file).with_extension("tmp");
+        fs::write(&tmp, bytes)?;
+        fs::rename(&tmp, dir.join(file))?;
+    }
+    install(dir, engine, hosts)
+}
+
+/// Puts the rules in `lists` to work without the lists of hosts, for the tool
+/// that packs them.
+pub fn activate(lists: &Path, resources: &str, dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::copy(resources, dir.join(RESOURCES))?;
+    install(dir, compile(lists)?, Hosts::default())
 }
 
 /// Turns blocking off, e.g. when every list is disabled.
-pub fn unload() { ENGINE.store(None) }
+pub fn unload() { LOADED.store(None) }
 
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
@@ -142,15 +176,72 @@ pub enum Verdict {
     Replace(String),
 }
 
+/// `kind` is what the page wants it for, or `popup`: a window of its own,
+/// which is judged like a frame.
 pub fn check(url: &str, source: &str, kind: &str) -> Verdict {
-    let guard = ENGINE.load();
-    let Some(engine) = guard.as_ref() else { return Verdict::Allow };
-    let Ok(request) = Request::new(url, source, kind, "get") else { return Verdict::Allow };
-    let r = engine.check_network_request(&request);
+    let guard = LOADED.load();
+    let Some(l) = guard.as_ref() else { return Verdict::Allow };
+    let popup = kind == "popup";
+    let Ok(request) = Request::new(url, source, if popup { "sub_frame" } else { kind }, "get") else { return Verdict::Allow };
+    let r = l.engine.check_network_request(&request);
     match (r.should_block(), r.redirect) {
         (true, Some(data)) => Verdict::Replace(data),
         (true, None) => Verdict::Block,
-        (false, _) => Verdict::Allow,
+        // Host lists are made for DNS, where nobody asks who wants to know.
+        // A site's own hosts, and pages the user opens, are left alone; so is
+        // what a rule list says must work.
+        (false, _) if r.exception.is_none() && request.is_third_party && !popup && kind != "document" && l.hosts.contains(&request.hostname)
+            && l.engine.check_network_request_subset(&request, true, true).exception.is_none() => Verdict::Block,
+        (false, _) => {
+            if request.is_third_party && !popup { crate::habits::note(source, url) }
+            Verdict::Allow
+        }
+    }
+}
+
+/// Generic rules about how a link, title or picture text begins. There are
+/// some four thousand, and a browser takes longer to digest them than to draw
+/// many a page. So the page tells us what it holds, and gets the few that fit.
+#[derive(Default)]
+struct Starts {
+    /// Every rule kept from pages, by attribute and beginning.
+    rules: HashMap<(usize, String), Vec<String>>,
+    all: HashSet<String>,
+    /// How long the beginnings are.
+    lengths: BTreeSet<usize>,
+}
+const ATTRIBUTES: [&str; 3] = ["href", "title", "alt"];
+
+impl Starts {
+    fn new(selectors: impl IntoIterator<Item = String>) -> Starts {
+        let mut s = Starts::default();
+        for rule in selectors {
+            let Some((attribute, start)) = Self::parse(&rule) else { continue };
+            s.lengths.insert(start.len());
+            s.rules.entry((attribute, start)).or_default().push(rule.clone());
+            s.all.insert(rule);
+        }
+        s
+    }
+
+    /// Of `a[href^="x"]…`, that an element must have a `href` beginning with
+    /// `x`. The browser still judges the whole rule, so this may be too wide,
+    /// as with upper and lower case, but not too narrow.
+    fn parse(rule: &str) -> Option<(usize, String)> {
+        let (tag, rest) = rule.split_once('[')?;
+        if rule.contains([',', '\\']) || !tag.bytes().all(|b| b.is_ascii_alphanumeric()) { return None }
+        let (name, rest) = rest.split_once('=')?;
+        let (value, _) = rest.strip_prefix('"')?.split_once('"')?;
+        let attribute = ATTRIBUTES.iter().position(|a| *a == name.strip_suffix('^').unwrap_or(name))?;
+        (value.len() > 2 && value.is_ascii()).then(|| (attribute, value.to_ascii_lowercase()))
+    }
+
+    fn find<'a>(&'a self, seen: &'a [Vec<String>; 3]) -> impl Iterator<Item = &'a String> {
+        seen.iter().enumerate().flat_map(move |(attribute, values)| values.iter().flat_map(move |v| {
+            let v = v.to_ascii_lowercase();
+            self.lengths.iter().map_while(|n| v.get(..*n).map(str::to_owned)).collect::<Vec<_>>().into_iter()
+                .filter_map(move |start| self.rules.get(&(attribute, start))).flatten()
+        }))
     }
 }
 
@@ -161,18 +252,20 @@ pub struct Cosmetics {
     /// Procedural filters for the content script, already JSON.
     pub procedural: Vec<serde_json::Value>,
     pub exceptions: Vec<String>,
-    /// False when the page opted out of generic class/id rules.
+    /// False when the page opted out of generic rules.
     pub generic: bool,
+    /// How much of a link or text [`generic_css`] needs to see.
+    pub longest: usize,
 }
 
 pub fn cosmetics(url: &str) -> Cosmetics {
-    let guard = ENGINE.load();
-    let Some(engine) = guard.as_ref() else { return Cosmetics::default() };
-    let r = engine.url_cosmetic_resources(url);
+    let guard = LOADED.load();
+    let Some(l) = guard.as_ref() else { return Cosmetics::default() };
+    let r = l.engine.url_cosmetic_resources(url);
     let mut css = String::new();
     // One rule per selector: a selector the browser rejects then only
     // invalidates itself, not the whole group.
-    for s in &r.hide_selectors {
+    for s in r.hide_selectors.iter().filter(|s| r.generichide || !l.starts.all.contains(*s)) {
         css.push_str(s);
         css.push_str("{display:none!important}\n");
     }
@@ -193,15 +286,18 @@ pub fn cosmetics(url: &str) -> Cosmetics {
         procedural,
         exceptions: r.exceptions.into_iter().collect(),
         generic: !r.generichide,
+        longest: l.starts.lengths.last().copied().unwrap_or(0),
     }
 }
 
-/// CSS for generic rules that apply to classes and ids seen on a page.
-pub fn generic_css(classes: &[String], ids: &[String], exceptions: &HashSet<String>) -> String {
-    let guard = ENGINE.load();
-    let Some(engine) = guard.as_ref() else { return String::new() };
-    engine.hidden_class_id_selectors(classes, ids, exceptions).into_iter()
-        .map(|s| s + "{display:none!important}\n").collect()
+/// CSS for generic rules that apply to what was seen on a page: classes, ids,
+/// and the beginnings of its links, titles and picture texts.
+pub fn generic_css(classes: &[String], ids: &[String], starts: &[Vec<String>; 3], exceptions: &HashSet<String>) -> String {
+    let guard = LOADED.load();
+    let Some(l) = guard.as_ref() else { return String::new() };
+    let found: HashSet<&String> = l.starts.find(starts).filter(|s| !exceptions.contains(*s)).collect();
+    l.engine.hidden_class_id_selectors(classes, ids, exceptions).iter().chain(found)
+        .flat_map(|s| [s, "{display:none!important}\n"]).collect()
 }
 
 #[cfg(test)]

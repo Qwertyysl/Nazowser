@@ -13,7 +13,7 @@ use jni::{
 };
 use serde::Deserialize;
 
-use crate::{dns, download, filters, net::rt, proxy, saver, sponsor};
+use crate::{dns, download, filters, habits, net::rt, proxy, saver, sponsor};
 
 type R<T> = Result<T, Error>;
 
@@ -81,10 +81,41 @@ native! {
 
     Java_app_nazowser_core_Native_genericCss(env, query: JString<'l>) -> JString<'l> {
         #[derive(Deserialize)]
-        struct Query { classes: Vec<String>, ids: Vec<String>, exceptions: HashSet<String> }
+        struct Query { classes: Vec<String>, ids: Vec<String>, starts: [Vec<String>; 3], exceptions: HashSet<String> }
         let q = query.try_to_string(env)?;
-        let css = serde_json::from_str(&q).map(|q: Query| filters::generic_css(&q.classes, &q.ids, &q.exceptions));
+        let css = serde_json::from_str(&q).map(|q: Query| filters::generic_css(&q.classes, &q.ids, &q.starts, &q.exceptions));
         text(env, css.ok())
+    }
+
+    // A page is about to open: the sites it has always needed, as a JSON list.
+    Java_app_nazowser_core_Native_expect(env, url: JString<'l>) -> JString<'l> {
+        text(env, serde_json::to_string(&habits::expect(&url.try_to_string(env)?)).ok())
+    }
+
+    // Connects to them, as far as this side can.
+    Java_app_nazowser_core_Native_warm(env, origins: JString<'l>) -> () {
+        let origins: Vec<String> = serde_json::from_str(&origins.try_to_string(env)?).unwrap_or_default();
+        for u in origins.iter().filter_map(|o| url::Url::parse(o).ok()) {
+            if let (Some(host), Some(port)) = (u.host_str(), u.port_or_known_default()) {
+                rt().spawn(proxy::warm(host.to_owned(), port));
+            }
+        }
+        Ok(())
+    }
+
+    Java_app_nazowser_core_Native_loadHabits(env, file: JString<'l>) -> () {
+        habits::load(Path::new(&file.try_to_string(env)?));
+        Ok(())
+    }
+
+    Java_app_nazowser_core_Native_saveHabits(env, file: JString<'l>) -> () {
+        let _ = habits::save(Path::new(&file.try_to_string(env)?));
+        Ok(())
+    }
+
+    Java_app_nazowser_core_Native_forgetHabits(_env) -> () {
+        habits::forget();
+        Ok(())
     }
 
     // Pass null to go back to the system resolver.

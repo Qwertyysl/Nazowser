@@ -5,19 +5,32 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-use nazocore::filters::{self, Bundle};
+use nazocore::{filters::{self, Bundle, Verdict}, hosts};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [dir, resources, out] = &a[..] else { panic!("usage: pack-filters <lists> <resources.json> <filters.br>") };
-    filters::compile(Path::new(dir)).expect("lists compile");
+    // Hosts that the rules stop anyway need not ship as well.
+    let work = std::env::temp_dir().join(format!("nazo-pack-{}", std::process::id()));
+    filters::activate(Path::new(dir), resources, &work).expect("lists compile");
+    let _ = fs::remove_dir_all(&work);
+    let new = |host: &&str| ["xhr", "script", "image", "sub_frame"].iter()
+        .any(|kind| filters::check(&format!("https://{host}/a"), "https://page.example/", kind) == Verdict::Allow);
     let lists = fs::read_dir(dir).unwrap().map(|f| {
         let path = f.unwrap().path();
         // Comments are dropped, except `!#` directives.
-        let text = fs::read_to_string(&path).unwrap().lines()
+        let text = fs::read_to_string(&path).unwrap();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        if name.starts_with(filters::HOSTS_PREFIX) {
+            let mut left: Vec<&str> = hosts::names(&text).filter(new).collect();
+            left.sort_unstable();
+            println!("{name}: {} of {} hosts are new", left.len(), hosts::names(&text).count());
+            return (name, left.join("\n") + "\n");
+        }
+        let text = text.lines()
             .filter(|l| !l.is_empty() && (!l.starts_with('!') || l.starts_with("!#")))
             .fold(String::new(), |t, l| t + l + "\n");
-        (path.file_stem().unwrap().to_string_lossy().into_owned(), text)
+        (name, text)
     }).collect();
     let json = serde_json::to_vec(&Bundle { resources: fs::read_to_string(resources).unwrap(), lists }).unwrap();
     let mut packed = Vec::new();

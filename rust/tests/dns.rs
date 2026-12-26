@@ -160,3 +160,89 @@ async fn real_doh_servers() {
     dns::end_probes();
     assert!(failed.is_empty(), "{failed:?}");
 }
+
+/// A name server whose answers last no time, and that can go silent.
+#[tokio::test(flavor = "multi_thread")]
+async fn known_addresses_serve_while_new_ones_are_fetched() {
+    use std::{sync::atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst}, time::{Duration, Instant}};
+    let _turn = TURN.lock().await;
+    static LAST: AtomicU8 = AtomicU8::new(1);
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let s = tokio::net::UdpSocket::bind((LOCAL, 0)).await.unwrap();
+    let port = s.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut b = [0; 512];
+        while let Ok((n, who)) = s.recv_from(&mut b).await {
+            let q = &b[..n];
+            let end = 12 + q[12..].iter().position(|b| *b == 0).unwrap() + 5;
+            let a = q[end - 3] == 1;
+            ASKED.fetch_add(a as usize, SeqCst);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut r = q[..2].to_vec();
+            r.extend([0x81, 0x80, 0, 1, 0, a as u8, 0, 0, 0, 0]);
+            r.extend(&q[12..end]);
+            if a { r.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 127, 0, 0, LAST.load(SeqCst)]) }
+            let _ = s.send_to(&r, who).await;
+        }
+    });
+    let ip = |last| IpAddr::V4(Ipv4Addr::new(127, 0, 0, last));
+    dns::set(Some(Server { kind: Kind::Udp, host: String::new(), path: None, port: Some(port), ips: vec![LOCAL] })).await.unwrap();
+    assert_eq!(dns::lookup("old.example").await.unwrap(), [ip(1)]);
+
+    // The site has moved: the old address at once, the new one next time.
+    LAST.store(2, SeqCst);
+    let t = Instant::now();
+    assert_eq!(dns::lookup("old.example").await.unwrap(), [ip(1)]);
+    assert!(t.elapsed() < Duration::from_millis(50), "{:?}", t.elapsed());
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(dns::lookup("old.example").await.unwrap(), [ip(2)]);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    // A dead address is asked for anew within the same connection.
+    let web = TcpListener::bind((ip(3), 0)).await.unwrap();
+    LAST.store(3, SeqCst);
+    let mut c = TcpStream::connect((LOCAL, proxy::start().await.unwrap())).await.unwrap();
+    c.write_all(format!("CONNECT old.example:{} HTTP/1.1\r\n\r\n", web.local_addr().unwrap().port()).as_bytes()).await.unwrap();
+    let mut b = [0; 12];
+    c.read_exact(&mut b).await.unwrap();
+    assert_eq!(&b, b"HTTP/1.1 200");
+
+    // Another server's answers do not count for this one.
+    let before = ASKED.load(SeqCst);
+    dns::set(Some(Server { kind: Kind::Udp, host: String::new(), path: None, port: Some(port), ips: vec![LOCAL] })).await.unwrap();
+    assert_eq!(dns::lookup("old.example").await.unwrap(), [ip(3)]);
+    assert!(ASKED.load(SeqCst) > before);
+    proxy::stop();
+    dns::set(None).await.unwrap();
+}
+
+/// Connected before it is asked for: used once, and not when it has died.
+#[tokio::test(flavor = "multi_thread")]
+async fn warm_connections() {
+    let _turn = TURN.lock().await;
+    let web = TcpListener::bind((LOCAL, 0)).await.unwrap();
+    let port = web.local_addr().unwrap().port();
+    let proxy = proxy::start().await.unwrap();
+    let ask = async || {
+        let mut c = TcpStream::connect((LOCAL, proxy)).await.unwrap();
+        c.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").as_bytes()).await.unwrap();
+        let mut b = [0; 19];
+        c.read_exact(&mut b).await.unwrap();
+        c
+    };
+    tokio::spawn(proxy::warm("127.0.0.1".into(), port));
+    let (mut early, _) = web.accept().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let mut c = ask().await;
+    c.write_all(b"halo").await.unwrap();
+    let mut b = [0; 4];
+    early.read_exact(&mut b).await.unwrap();
+    assert_eq!(&b, b"halo");
+
+    tokio::spawn(proxy::warm("127.0.0.1".into(), port));
+    drop(web.accept().await.unwrap());
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let _c = ask().await;
+    web.accept().await.unwrap();
+    proxy::stop();
+}

@@ -5,7 +5,7 @@
 //! WebView and the site: for HTTPS we only ever see the host name.
 //! It runs only while a custom DNS server is selected.
 
-use std::{io, net::{Ipv4Addr, SocketAddr}, sync::Mutex, time::Duration};
+use std::{io, net::{IpAddr, Ipv4Addr, SocketAddr}, sync::Mutex, time::{Duration, Instant}};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional_with_sizes},
@@ -134,25 +134,70 @@ fn split_authority(a: &str, default: u16) -> io::Result<(&str, u16)> {
     }
 }
 
-/// Happy Eyeballs (RFC 8305): stagger attempts, first success wins.
 async fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
-    let ips = dns::lookup(host).await?;
+    if let Some(s) = warmed(host, port) { return Ok(s) }
+    let (s, ip) = match race(dns::lookup(host).await?, port).await {
+        Ok(found) => found,
+        // The address may be one the site has left.
+        Err(_) => race(dns::lookup_again(host).await?, port).await?,
+    };
+    dns::worked(host, ip);
+    tune(&s);
+    Ok(s)
+}
+
+/// Happy Eyeballs (RFC 8305): the next address starts when one fails or takes
+/// too long, first success wins.
+async fn race(ips: Vec<IpAddr>, port: u16) -> io::Result<(TcpStream, IpAddr)> {
+    let mut ips = ips.into_iter().take(6);
     let mut tries = JoinSet::new();
-    for (i, ip) in ips.into_iter().take(6).enumerate() {
-        tries.spawn(async move {
-            sleep(Duration::from_millis(250 * i as u64)).await;
-            timeout(Duration::from_secs(10), TcpStream::connect(SocketAddr::new(ip, port))).await?
-        });
-    }
     let mut last = io::Error::new(io::ErrorKind::NotFound, "no address");
-    while let Some(r) = tries.join_next().await {
-        match r {
-            Ok(Ok(s)) => { tune(&s); return Ok(s) }
-            Ok(Err(e)) => last = e,
-            Err(e) => last = io::Error::other(e),
+    loop {
+        match ips.next() {
+            Some(ip) => { tries.spawn(async move { Ok((timeout(Duration::from_secs(10), TcpStream::connect(SocketAddr::new(ip, port))).await??, ip)) }); }
+            None if tries.is_empty() => return Err(last),
+            None => {}
+        }
+        tokio::select! {
+            Some(r) = tries.join_next() => match r {
+                Ok(Ok(found)) => return Ok(found),
+                Ok(Err(e)) => last = e,
+                Err(e) => last = io::Error::other(e),
+            },
+            () = sleep(Duration::from_millis(250)), if ips.len() > 0 => {}
         }
     }
-    Err(last)
+}
+
+/// Connections made before they are asked for.
+static WARM: Mutex<Vec<(String, u16, Instant, TcpStream)>> = Mutex::new(Vec::new());
+const WARM_FOR: Duration = Duration::from_secs(8);
+
+/// Connects to a site the browser is about to need.
+pub async fn warm(host: String, port: u16) {
+    if RUNNING.lock().unwrap().is_none() {
+        // The engine finds its own way, but asks the same name server.
+        let _ = dns::lookup(&host).await;
+        return;
+    }
+    if WARM.lock().unwrap().iter().any(|(h, p, t, _)| *h == host && *p == port && t.elapsed() < WARM_FOR) { return }
+    let Ok(s) = connect(&host, port).await else { return };
+    {
+        let mut all = WARM.lock().unwrap();
+        all.retain(|w| w.2.elapsed() < WARM_FOR);
+        all.push((host, port, Instant::now(), s));
+    }
+    // Not left open for a page that never asks.
+    sleep(WARM_FOR).await;
+    WARM.lock().unwrap().retain(|w| w.2.elapsed() < WARM_FOR);
+}
+
+fn warmed(host: &str, port: u16) -> Option<TcpStream> {
+    let mut all = WARM.lock().unwrap();
+    let i = all.iter().position(|(h, p, t, _)| h == host && *p == port && t.elapsed() < WARM_FOR)?;
+    let s = all.swap_remove(i).3;
+    // The other side has said nothing yet; anything to read is its goodbye.
+    matches!(s.try_read(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock).then_some(s)
 }
 
 /// Chromium keeps idle connections for minutes and probes them, but through us

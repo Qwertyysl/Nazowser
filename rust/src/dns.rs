@@ -6,7 +6,7 @@
 use std::{
     collections::HashMap,
     io,
-    net::IpAddr,
+    net::{IpAddr, Ipv6Addr, UdpSocket},
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -19,7 +19,7 @@ use hickory_resolver::{
     proto::rr::RecordType,
 };
 use serde::Deserialize;
-use tokio::sync::OnceCell;
+use tokio::{sync::OnceCell, time::timeout};
 
 use crate::net;
 
@@ -95,6 +95,11 @@ async fn build(server: &Server, cache: u64) -> io::Result<TokioResolver> {
 /// server stays selected even if it cannot be reached yet: lookups then fail
 /// rather than leak to the system resolver.
 pub async fn set(server: Option<Server>) -> io::Result<()> {
+    KNOWN.lock().unwrap().clear();
+    choose(server).await
+}
+
+async fn choose(server: Option<Server>) -> io::Result<()> {
     let active = server.map(|server| Arc::new(Active { server, resolver: OnceCell::new() }));
     ACTIVE.store(active.clone());
     match active {
@@ -103,10 +108,13 @@ pub async fn set(server: Option<Server>) -> io::Result<()> {
     }
 }
 
-/// Drops pooled connections after a network change.
+/// Drops pooled connections after a network change. What is known still
+/// serves, but is asked for again.
 pub async fn reset() -> io::Result<()> {
+    let now = Instant::now();
+    KNOWN.lock().unwrap().values_mut().for_each(|k| k.until = now);
     match ACTIVE.load_full() {
-        Some(a) => set(Some(a.server.clone())).await,
+        Some(a) => choose(Some(a.server.clone())).await,
         None => Ok(()),
     }
 }
@@ -156,15 +164,102 @@ pub async fn lookup(host: &str) -> io::Result<Vec<IpAddr>> {
     let active = ACTIVE.load_full();
     let Some(active) = active.filter(|_| !is_local(host)) else { return system(host).await };
 
-    let fqdn = if host.ends_with('.') { host.to_owned() } else { format!("{host}.") };
-    let found = active.resolver().await?.lookup_ip(fqdn).await.map_err(io::Error::other)?;
-    // Filtering resolvers answer 0.0.0.0 or :: for blocked names. Connecting
-    // to that would reach this device, so treat it as "no address".
-    let ips: Vec<_> = found.iter().filter(|ip| !ip.is_unspecified()).collect();
-    if ips.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("{host} has no address")));
+    let now = Instant::now();
+    let known = {
+        let mut all = KNOWN.lock().unwrap();
+        all.get_mut(host).filter(|k| now - k.asked < STALE).map(|k| {
+            let old = k.until <= now;
+            // One at a time, and not again at once when it fails.
+            if old { k.until = now + Duration::from_secs(10) }
+            (k.ips.clone(), old)
+        })
+    };
+    match known {
+        Some((ips, old)) => {
+            if old { tokio::spawn(ask(active, host.to_owned())); }
+            Ok(reachable(ips))
+        }
+        None => ask(active, host.to_owned()).await,
     }
-    Ok(interleave(ips))
+}
+
+/// As [`lookup`], when what it gave leads nowhere any more.
+pub async fn lookup_again(host: &str) -> io::Result<Vec<IpAddr>> {
+    KNOWN.lock().unwrap().remove(host);
+    lookup(host).await
+}
+
+/// This address answered, so it goes first next time.
+pub fn worked(host: &str, ip: IpAddr) {
+    if let Some(k) = KNOWN.lock().unwrap().get_mut(host) && let Some(i) = k.ips.iter().position(|a| *a == ip) {
+        k.ips[..=i].rotate_right(1);
+    }
+}
+
+/// Addresses found while the app runs, never written down. Sites give answers
+/// that last a minute and stay right for weeks, so an old one serves at once
+/// while a new one is fetched (RFC 8767).
+struct Known { ips: Vec<IpAddr>, until: Instant, asked: Instant }
+static KNOWN: LazyLock<Mutex<HashMap<String, Known>>> = LazyLock::new(Default::default);
+const STALE: Duration = Duration::from_secs(24 * 3600);
+const MOST: usize = 4096;
+
+/// Is there a way out over IPv6? Asks the routing table; nothing is sent.
+fn ipv6() -> bool {
+    UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).and_then(|s| s.connect(("2001:4860:4860::8888", 53))).is_ok()
+}
+fn reachable(ips: Vec<IpAddr>) -> Vec<IpAddr> {
+    if ips.iter().any(IpAddr::is_ipv4) && ips.iter().any(IpAddr::is_ipv6) && !ipv6() { ips.into_iter().filter(IpAddr::is_ipv4).collect() } else { ips }
+}
+
+async fn ask(active: Arc<Active>, host: String) -> io::Result<Vec<IpAddr>> {
+    let fqdn = if host.ends_with('.') { host.clone() } else { format!("{host}.") };
+    let query = |kind| {
+        let (active, fqdn) = (active.clone(), fqdn.clone());
+        tokio::spawn(async move {
+            let found = active.resolver().await?.lookup(fqdn, kind).await.map_err(io::Error::other)?;
+            // Filtering resolvers answer 0.0.0.0 or :: for blocked names. Connecting
+            // to that would reach this device, so treat it as "no address".
+            let ips: Vec<_> = found.answers().iter().filter_map(|r| r.data.ip_addr()).filter(|ip| !ip.is_unspecified()).collect();
+            io::Result::Ok((ips, found.valid_until()))
+        })
+    };
+    let four = query(RecordType::A);
+    let mut six = ipv6().then(|| query(RecordType::AAAA));
+    let four = four.await.map_err(io::Error::other)?;
+    // IPv4 is enough to begin with; IPv6 gets a moment to join in (RFC 8305).
+    let wait = if four.as_ref().is_ok_and(|(ips, _)| !ips.is_empty()) { Duration::from_millis(50) } else { Duration::from_secs(10) };
+    let mut late = false;
+    let six_now = match &mut six {
+        Some(task) => match timeout(wait, task).await { Ok(r) => Some(r.map_err(io::Error::other)?), Err(_) => { late = true; None } },
+        None => None,
+    };
+    let ips = keep(&host, [Some(&four), six_now.as_ref()].into_iter().flatten().flatten());
+    if ips.is_empty() {
+        KNOWN.lock().unwrap().remove(&host);
+        return Err(four.err().unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host} has no address"))));
+    }
+    if late && let Some(task) = six {
+        tokio::spawn(async move { if let (Ok(four), Ok(Ok(six))) = (&four, &task.await) { keep(&host, [four, six].into_iter()); } });
+    }
+    Ok(ips)
+}
+
+fn keep<'a>(host: &str, answers: impl Iterator<Item = &'a (Vec<IpAddr>, Instant)>) -> Vec<IpAddr> {
+    let (mut ips, now) = (Vec::new(), Instant::now());
+    let mut until = now + Duration::from_secs(3600);
+    for (more, good) in answers.filter(|(ips, _)| !ips.is_empty()) {
+        ips.extend(more);
+        until = until.min(*good);
+    }
+    if ips.is_empty() { return ips }
+    let mut ips = interleave(ips);
+    let mut all = KNOWN.lock().unwrap();
+    if let Some(i) = all.get(host).and_then(|k| ips.iter().position(|ip| *ip == k.ips[0])) { ips[..=i].rotate_right(1) }
+    if all.len() >= MOST { all.retain(|_, k| k.until > now); }
+    if all.len() >= MOST { all.clear() }
+    all.insert(host.to_owned(), Known { ips: ips.clone(), until, asked: now });
+    ips
 }
 
 /// v6, v4, v6, v4... so a broken family costs at most one attempt.

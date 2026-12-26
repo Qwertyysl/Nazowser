@@ -421,7 +421,7 @@ private fun ClearDialog(onClose: () -> Unit) {
         onClose, title = { Text(tr("Clear browsing data", "Padam data pelayaran")) },
         confirmButton = {
             Button({
-                if (history) Db.clearHistory()
+                if (history) { Db.clearHistory(); Blocker.forget() }
                 if (inputs) { Db.clearInputs(); Tabs.list.forEach { it.usual = null } }
                 if (logins) { Logins.clear(); Tabs.list.forEach { it.signIn = null } }
                 if (cookies) { Settings.update { copy(signedIn = emptySet(), trusted = emptySet(), unnamed = emptySet()) }; CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }

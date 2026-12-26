@@ -6,5 +6,6 @@
   {"id": "ublock-badware", "name": "uBlock – Badware risks", "default": true, "url": "https://ublockorigin.github.io/uAssets/filters/badware.min.txt"},
   {"id": "easylist", "name": "EasyList", "default": true, "url": "https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt"},
   {"id": "easyprivacy", "name": "EasyPrivacy", "default": true, "url": "https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt"},
-  {"id": "abpindo", "name": "ABPindo (Indonesia & Malaysia)", "default": true, "url": "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"}
+  {"id": "abpindo", "name": "ABPindo (Indonesia & Malaysia)", "default": true, "url": "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"},
+  {"id": "hosts-hagezi", "name": "HaGeZi Light (apps & trackers)", "default": true, "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt"}
 ]
