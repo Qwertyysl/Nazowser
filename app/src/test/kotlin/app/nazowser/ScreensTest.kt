@@ -624,6 +624,14 @@ class ScreensTest {
         // Where a password was typed, and on well-known private sites, the service hears nothing.
         val blocker = app.nazowser.web.Blocker
         assertTrue(!blocker.privatePage("www.berita.example"))
+        // The core understands what it is asked, and answers why a picture stays as it is.
+        fun why(url: String) = app.nazowser.core.Native.picture(blocker.ask(url, mapOf("Accept" to "image/*"), "https://www.berita.example/", app.nazowser.core.Saver.MAX), ui.activity.cacheDir.path)?.toList()
+        Settings.update { copy(compress = false) }
+        assertEquals(listOf<Byte>(1), why("https://gambar.berita.com/a.jpg"))
+        assertEquals(listOf<Byte>(0), why("https://10.0.0.5/a.jpg"))
+        Settings.update { copy(compress = true, signedIn = setOf("berita.example")) }
+        assertEquals(listOf<Byte>(2), why("https://gambar.berita.com/a.jpg"))
+        Settings.update { copy(signedIn = emptySet()) }
         assertEquals("""[["sid",true],["g_state",false]]""", blocker.cookies(listOf("sid=1; path=/; secure; HttpOnly", " g_state=a=b; path=/"), true).toString())
         assertEquals("""[["sid",null]]""", blocker.cookies(listOf("sid=1", " "), false).toString())
         blocker.signedIn("masuk.berita.example")

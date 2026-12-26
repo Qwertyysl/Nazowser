@@ -203,12 +203,12 @@ native! {
         }
     }
 
-    // `ask` as in saver::Ask. As fetchImage, or one byte: why the picture stays as it is, as in saver::Kept.
+    // `ask` as in saver::Ask. As fetchImage, or one byte: why the picture stays as it is, as in saver::Kept. Null for an `ask` that is not one.
     Java_app_nazowser_core_Native_picture(env, ask: JString<'l>, cache: JString<'l>) -> JByteArray<'l> {
         let (ask, cache) = (ask.try_to_string(env)?, cache.try_to_string(env)?);
         let made = match serde_json::from_str(&ask) {
             Ok(ask) => rt().block_on(saver::picture(&ask, Path::new(&cache))),
-            Err(_) => Err(saver::Kept::Nothing),
+            Err(_) => return Ok(JByteArray::default()),
         };
         match made {
             Ok((head, body)) => env.byte_array_from_slice(&[&(head.len() as u32).to_le_bytes(), &head[..], &body].concat()),

@@ -502,7 +502,7 @@ private fun LeafCard(tab: Tab, p: Prefs, onStats: () -> Unit) {
             1 -> tr("came in full: the site has no smaller ones. Compression, below, makes them small", "dimuat penuh: laman ini tiada saiz kecil. Mampatan di bawah boleh kecilkan")
             2 -> tr("came in full: they may be private, on a site you sign in to", "dimuat penuh: mungkin peribadi, laman ini tempat kau log masuk")
             3 -> tr("came in full: the site knows you by a cookie, so they may be for you alone", "dimuat penuh: laman ini kenal kau melalui kuki, jadi mungkin untuk kau seorang")
-            else -> tr("came in full: the compression service did not answer, or is resting", "dimuat penuh: servis mampatan tak menjawab, atau sedang berehat")
+            else -> tr("came in full: the compression service could not get them, or is resting", "dimuat penuh: servis mampatan tak dapat ambil gambar itu, atau sedang berehat")
         })
         CompressToggle(p, short = true)
         val site = Stats.site(host)

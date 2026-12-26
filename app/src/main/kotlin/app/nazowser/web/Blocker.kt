@@ -173,7 +173,7 @@ object Blocker {
     }
 
     /** What only this side knows; `rust/src/saver.rs` decides what is done about the picture. */
-    private fun ask(url: String, headers: Map<String, String>, page: String, saver: Saver): String {
+    internal fun ask(url: String, headers: Map<String, String>, page: String, saver: Saver): String {
         val service = Settings.now.compress
         val private = privatePage(hostOf(page))
         val wanted = headers.entries.filter { it.key.lowercase() in setOf("accept", "referer", "origin", "user-agent") }

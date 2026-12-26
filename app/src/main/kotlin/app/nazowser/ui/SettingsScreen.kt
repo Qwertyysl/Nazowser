@@ -48,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -267,9 +268,12 @@ fun CompressToggle(p: Prefs, short: Boolean = false) = Toggle(
 @Composable
 fun CompressQuestion(p: Prefs, tab: Tab?) {
     var asked by remember { mutableStateOf(Settings.mark("askedCompress") != 0L) }
-    if (p.saver == Saver.OFF || p.compress || asked) return
     // Not over work: a site signed in to would not be compressed anyway.
-    if (p.saver != Saver.MAX && (tab == null || tab.home || tab.why != 1 || tab.full < 10 || Blocker.privatePage(hostOf(tab.url)))) return
+    val due = p.saver == Saver.MAX || p.saver != Saver.OFF && tab != null && !tab.home && tab.why == 1 && tab.full >= 10 && !Blocker.privatePage(hostOf(tab.url))
+    // It stays until it is answered, also when the page loads anew.
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(due) { if (due) open = true }
+    if (!open || p.saver == Saver.OFF || p.compress || asked) return
     val answer = { yes: Boolean -> asked = true; Settings.mark("askedCompress", 1); if (yes) Settings.update { copy(compress = true) } }
     // A tap beside it answers nothing: it is asked again another day.
     AlertDialog(

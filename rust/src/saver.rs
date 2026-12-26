@@ -83,6 +83,8 @@ pub fn shrink(url: &str, max: u32) -> Option<String> {
         return (n.parse::<u32>().ok()? > to).then(|| format!("{rest}/{to}px-{name}"));
     }
     if u.path().starts_with("/cdn-cgi/image/") && !u.path().contains("height=") {
+        // A little narrower is made anew, and may well be bigger.
+        path_number(url, "width=", &['/', ','], max + max / 4)?;
         let small = path_number(url, "width=", &['/', ','], max)?;
         return Some(if max < 640 { path_number(&small, "quality=", &['/', ','], 50).unwrap_or(small) } else { small });
     }
@@ -94,6 +96,8 @@ pub fn shrink(url: &str, max: u32) -> Option<String> {
         let was = number("w-").unwrap_or(u64::MAX);
         if was <= max as u64 { return None }
         let small: Vec<_> = options.split(',').map(|o| match o.split_once('-') {
+            // As wide as asked for, but never made wider than it is.
+            Some(("w", "auto")) if !options.split(',').any(|o| o.starts_with("c-") || o.starts_with("cm-")) => format!("w-{max},c-at_max"),
             Some(("w", _)) => format!("w-{max}"),
             Some(("h", h)) if h.parse::<u64>().is_ok() => format!("h-{}", (number("h-").unwrap_or(1) * max as u64 / was).max(1)),
             _ => o.to_owned(),
@@ -420,9 +424,10 @@ mod tests {
         is("https://assets-jpcust.jwpsrv.com/thumbnails/3g1tq65d-720.jpg", 480, Some("https://assets-jpcust.jwpsrv.com/thumbnails/3g1tq65d-480.jpg"));
         is("https://cdn.jwpsrv.com/thumbnails/3g1tq65d-1920.jpg", 1080, Some("https://cdn.jwpsrv.com/thumbnails/3g1tq65d-720.jpg"));
         is("https://cdn.jwpsrv.com/thumbnails/3g1tq65d-320.jpg", 480, None);
-        is("https://r.my/tr:w-auto,h-auto,q-80,f-webp/https://m.my/a-b.jpg", 480, Some("https://r.my/tr:w-480,h-auto,q-80,f-webp/https://m.my/a-b.jpg"));
+        is("https://r.my/tr:w-auto,h-auto,q-80,f-webp/https://m.my/a-b.jpg", 480, Some("https://r.my/tr:w-480,c-at_max,h-auto,q-80,f-webp/https://m.my/a-b.jpg"));
         is("https://r.my/tr:w-1200,h-600/a.jpg", 480, Some("https://r.my/tr:w-480,h-240/a.jpg"));
         for same in ["https://r.my/tr:w-300/a.jpg", "https://r.my/tr:h-600,w-auto/a.jpg", "https://r.my/tr:q-80/a.jpg", "https://r.my/tr:w-900:rt-90/a.jpg"] { is(same, 480, None) }
+        is("https://f.my/cdn-cgi/image/width=1200,quality=85/https://m.my/a.jpg", 1080, None);
         is("https://f.my/cdn-cgi/image/width=1200,quality=85,dpr=1/https://m.my/a.jpg", 480, Some("https://f.my/cdn-cgi/image/width=480,quality=50,dpr=1/https://m.my/a.jpg"));
     }
 
