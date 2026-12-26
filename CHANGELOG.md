@@ -2,6 +2,10 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.6
+
+- A download you cancel stops at once, and so does the ring around the menu button. Before, both went on until Undo was gone. Undo takes the download up where it was
+
 ## 0.2.5
 
 - Pages get a tenth of the hiding rules they got before. The rest is looked up by the Rust core for what the page really holds, so long pages show with less work

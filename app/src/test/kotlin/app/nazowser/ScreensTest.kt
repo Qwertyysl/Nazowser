@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.captureToImage
 import androidx.activity.compose.setContent
@@ -71,6 +73,7 @@ import app.nazowser.download.State
 import app.nazowser.core.Updates
 import com.sun.net.httpserver.HttpServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -932,6 +935,46 @@ class ScreensTest {
                 assertTrue("$text at $letters", box.boundsInRoot.width >= box.size.width && box.boundsInRoot.right <= 288 * 2)
             }
         }
+    }
+
+    /** Taking a download off the list stops it at once, not when "Undo" goes away. */
+    @Test fun cancelledDownload() {
+        FakeMedia.install()
+        val files = SlowServer(12_000_000)
+        fun turning() = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).fetchSemanticsNodes().isNotEmpty()
+        fun saved() = FakeMedia.files.values.single()
+        Downloads.start(Offer("http://127.0.0.1:${files.port}/besar.zip", "besar.zip", "application/zip", 0, emptyMap(), null), "besar.zip", 8)
+        ui.waitUntil(20_000) { Downloads.list.value.any { it.done > 0 } && turning() }
+        val id = Downloads.list.value.single().id
+
+        Downloads.removeLater(setOf(id), files = false)
+        ui.waitUntil(2_500) { Downloads.list.value.none { it.busy } && !turning() }
+        shot("download-cancelled")
+
+        // Even when "Undo" is quicker than the stop.
+        Downloads.undoRemove()
+        ui.waitUntil(5_000) { turning() }
+        Downloads.removeLater(setOf(id), files = false)
+        Downloads.undoRemove()
+        ui.waitUntil(60_000) { Downloads.list.value.single().state == State.DONE }
+        assertTrue(saved().readBytes().contentEquals(files.body))
+        assertFalse(turning())
+
+        // What was paused before stays so.
+        Downloads.again(Downloads.list.value.single())
+        ui.waitUntil(20_000) { Downloads.list.value.size == 2 && Downloads.list.value.first().done > 0 }
+        val next = Downloads.list.value.first().id
+        Downloads.pause(listOf(next))
+        ui.waitUntil(5_000) { Downloads.list.value.none { it.busy } }
+        Downloads.removeLater(setOf(next), files = false)
+        Downloads.undoRemove()
+        Thread.sleep(700)
+        assertEquals(State.PAUSED, Downloads.list.value.first().state)
+
+        // Gone for good, with what it had loaded.
+        Downloads.removeLater(setOf(next), files = false)
+        ui.waitUntil(12_000) { Downloads.list.value.size == 1 }
+        assertEquals(1, FakeMedia.files.size)
     }
 
     @Test fun downloads() {

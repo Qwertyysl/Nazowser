@@ -275,7 +275,8 @@ object Downloads {
     fun pause(ids: Collection<Long>) = scope.launch {
         ids.mapNotNull(::get).filter { it.busy }.forEach { d ->
             if (d.state == State.RUNNING) { Native.pauseDownload(d.id); settle(d.id) }
-            change(d.id) { copy(state = State.PAUSED, speed = 0, active = 0, done = maxOf(done, savedBytes(d.id))) }
+            // It may have finished before it could stop.
+            change(d.id) { if (busy) copy(state = State.PAUSED, speed = 0, active = 0, done = maxOf(done, savedBytes(d.id))) else this }
         }
         pump()
         DownloadService.refresh()
@@ -314,17 +315,30 @@ object Downloads {
     data class Trash(val ids: Set<Long>, val files: Boolean)
     val trash = MutableStateFlow<Trash?>(null)
     private var emptying: Job? = null
+    /** Those in the trash that were loading, and the work of stopping them. */
+    private var stopped = emptyList<Long>()
+    private var stopping: Job? = null
     fun removeLater(ids: Set<Long>, files: Boolean) {
         trash.value?.let { remove(it.ids, it.files) }
         emptying?.cancel()
-        trash.value = Trash(ids, files)
+        // Nothing that was cancelled goes on loading until "undo" is gone.
+        stopped = state.value.filter { it.id in ids && it.busy }.map { it.id }
+        stopping = if (stopped.isEmpty()) null else pause(stopped)
+        val t = Trash(ids, files)
+        trash.value = t
         emptying = scope.launch {
             delay(6000)
-            trash.value?.let { remove(it.ids, it.files).join() }
-            trash.value = null
+            remove(t.ids, t.files).join()
+            trash.compareAndSet(t, null)
         }
     }
-    fun undoRemove() { emptying?.cancel(); trash.value = null }
+    fun undoRemove() {
+        emptying?.cancel()
+        trash.value = null
+        val (ids, stop) = stopped to stopping
+        stopped = emptyList()
+        if (ids.isNotEmpty()) scope.launch { stop?.join(); resume(ids) }
+    }
 
     private fun opening(d: Download): Intent {
         val uri = Uri.parse(d.file)
