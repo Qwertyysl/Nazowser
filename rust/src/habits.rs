@@ -74,12 +74,13 @@ impl Habits {
             self.sites.insert(site.to_owned(), Site { last: self.visits, needs: Vec::new() });
         }
         let s = self.sites.get_mut(site).unwrap();
-        self.changed = true;
         match s.needs.iter().position(|n| n.origin == other) {
+            Some(i) if s.needs[i].now => return,
             Some(i) => s.needs[i].now = true,
             None if s.needs.len() < PER_SITE => s.needs.push(Need { origin: other.to_owned(), weight: 1, now: true }),
-            None => {}
+            None => return,
         }
+        self.changed = true;
     }
 }
 
