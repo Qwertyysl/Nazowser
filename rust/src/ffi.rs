@@ -33,6 +33,9 @@ fn outcome<'l, T, E: ToString>(env: &mut Env<'l>, r: Result<T, E>) -> R<JString<
     text(env, r.err().map(|e| e.to_string()))
 }
 
+/// [length of head, u32 LE][head JSON][body]
+fn packed((head, body): &saver::Picture) -> Vec<u8> { [&(head.len() as u32).to_le_bytes(), &head[..], body].concat() }
+
 macro_rules! native {
     ($($name:ident($env:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty $body:block)*) => {$(
         #[unsafe(no_mangle)]
@@ -198,23 +201,41 @@ native! {
         let headers: Vec<(String, String)> = serde_json::from_str(&headers).unwrap_or_default();
         let original = original.try_to_string(env)?;
         match rt().block_on(saver::fetch(&url, Some(&*original).filter(|o| !o.is_empty()), &headers, Path::new(&cache))) {
-            Ok((head, body)) => env.byte_array_from_slice(&[&(head.len() as u32).to_le_bytes(), &head[..], &body].concat()),
+            Ok(p) => env.byte_array_from_slice(&packed(&p)),
             Err(_) => Ok(JByteArray::default()),
         }
     }
 
-    // `ask` as in saver::Ask. As fetchImage, or one byte: why the picture stays as it is, as in saver::Kept. Null for an `ask` that is not one.
+    // `ask` as in saver::Ask. As fetchImage when it is there already, or one byte: why the engine should get the picture itself,
+    // as in saver::Kept. Nine bytes when it is on its way: its number for awaitPicture, u64 LE, and 1 if any page may read it.
+    // Hardly ever waits for the network.
     Java_app_nazowser_core_Native_picture(env, ask: JString<'l>, cache: JString<'l>) -> JByteArray<'l> {
         let (ask, cache) = (ask.try_to_string(env)?, cache.try_to_string(env)?);
-        let made = match serde_json::from_str(&ask) {
-            Ok(ask) => rt().block_on(saver::picture(&ask, Path::new(&cache))),
-            Err(_) => return Ok(JByteArray::default()),
-        };
-        match made {
-            Ok((head, body)) => env.byte_array_from_slice(&[&(head.len() as u32).to_le_bytes(), &head[..], &body].concat()),
-            Err(why) => env.byte_array_from_slice(&[why as u8]),
+        let Ok(ask) = serde_json::from_str(&ask) else { return Ok(JByteArray::default()) };
+        match rt().block_on(saver::answer(ask, Path::new(&cache))) {
+            saver::Answer::Ready(p) => env.byte_array_from_slice(&packed(&p)),
+            saver::Answer::Full(why) => env.byte_array_from_slice(&[why as u8]),
+            saver::Answer::Crowded(_) => env.byte_array_from_slice(&[saver::Kept::Failed as u8]),
+            saver::Answer::Later(id, open) => env.byte_array_from_slice(&[&id.to_le_bytes()[..], &[open as u8]].concat()),
         }
     }
+
+    // `asks` is a JSON array of what the page has asked the engine for.
+    Java_app_nazowser_core_Native_picturesAhead(env, asks: JString<'l>, cache: JString<'l>) -> () {
+        let (asks, cache) = (asks.try_to_string(env)?, cache.try_to_string(env)?);
+        saver::ahead(serde_json::from_str(&asks).unwrap_or_default(), Path::new(&cache));
+        Ok(())
+    }
+
+    // One byte: why it came in full, as in saver::Kept, or 0 when it is smaller. Then as fetchImage. Null when it could not be had.
+    Java_app_nazowser_core_Native_awaitPicture(env, id: jlong) -> JByteArray<'l> {
+        match rt().block_on(saver::wait(id as u64)) {
+            Some((p, why)) => env.byte_array_from_slice(&[&[why as u8][..], &packed(&p)].concat()),
+            None => Ok(JByteArray::default()),
+        }
+    }
+
+    Java_app_nazowser_core_Native_lostPicture(env, url: JString<'l>) -> jboolean { Ok(saver::lost(&url.try_to_string(env)?) as _) }
 
     Java_app_nazowser_core_Native_takeSaved(_env) -> jlong { Ok(saver::take_saved() as jlong) }
 

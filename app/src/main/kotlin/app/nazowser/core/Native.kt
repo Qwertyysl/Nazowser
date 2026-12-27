@@ -40,7 +40,16 @@ object Native {
     @JvmStatic external fun fetchImage(url: String, original: String, headers: String, cache: String): ByteArray?
     /** Bytes that smaller images saved since the last call, estimated. */
     @JvmStatic external fun takeSaved(): Long
-    /** `ask` as in `rust/src/saver.rs`. As [fetchImage], or one byte that says why the picture stays as it is. */
+    /**
+     * `ask` as in `rust/src/saver.rs`. Hardly ever waits for the network: as [fetchImage] when it is there, one byte that
+     * says why the engine should get it itself, or nine: its number for [awaitPicture], and 1 if any page may read it.
+     */
     @JvmStatic external fun picture(ask: String, cache: String): ByteArray?
+    /** An array of what [picture] takes, to be made at once: the engine will ask for them a few at a time. */
+    @JvmStatic external fun picturesAhead(asks: String, cache: String)
+    /** Why it came in full, or 0, then as [fetchImage]. Null when it could not be had. */
+    @JvmStatic external fun awaitPicture(id: Long): ByteArray?
+    /** Did [awaitPicture] fail for this one? */
+    @JvmStatic external fun lostPicture(url: String): Boolean
     @JvmStatic external fun trimCache(cache: String)
 }

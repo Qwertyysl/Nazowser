@@ -8,6 +8,7 @@ import app.nazowser.core.Net
 import app.nazowser.core.Settings
 import app.nazowser.download.Downloads
 import app.nazowser.web.Blocker
+import app.nazowser.web.Engine
 import app.nazowser.web.Tabs
 
 class App : Application(), ComponentCallbacks2 {
@@ -15,6 +16,7 @@ class App : Application(), ComponentCallbacks2 {
         super.onCreate()
         it = this
         Settings.init(this)
+        Engine.start(this)
         Db.init(this)
         Blocker.init(this)
         Downloads.init(this)

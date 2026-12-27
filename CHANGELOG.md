@@ -9,6 +9,10 @@ The first heading is the version of the app. Every APK gets a new one.
 - The leaf now says how many pictures came in full, and why
 - Smaller pictures on more sites, also without compression
 - Data saver, Balanced: the app now asks once about compression when a page would have needed it. Until now it asked only at the highest level, and without compression next to nothing was saved. A tap beside the question no longer counts as no
+- Pages no longer wait for pictures while the data saver makes them small. The Rust core gets several at once, on many pages all of them together before the engine comes for each, and scripts go ahead meanwhile
+- The engine starts while the app is still being drawn, and has a process ready for the first page
+- Up to 256 MB of what pages may keep is kept, depending on the room the phone has, so sites you come back to load less
+- The phone prepares the app's own code ahead of time, for smoother starts after the first day
 
 ## 0.2.6
 

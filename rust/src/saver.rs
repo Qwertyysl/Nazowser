@@ -11,13 +11,14 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     collections::HashMap,
-    sync::{Mutex, atomic::{AtomicU64, Ordering::Relaxed}},
-    time::{Duration, SystemTime},
+    sync::{Arc, LazyLock, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed}},
+    time::{Duration, Instant, SystemTime},
 };
 
 use reqwest::header as h;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::{sync::{Semaphore, oneshot}, time::timeout};
 use url::Url;
 
 use crate::net;
@@ -175,15 +176,179 @@ pub struct Ask {
 #[repr(u8)]
 pub enum Kept { Nothing = 0, NotAllowed = 1, Private = 2, Cookie = 3, Failed = 4 }
 
+impl Ask {
+    /// Does the picture's host know the user?
+    fn known(&self) -> bool { self.cookies.iter().any(|(name, hidden)| personal(name, *hidden)) }
+
+    /// Why the service is not asked. `Failed` when it may be: that is then the only reason left.
+    fn kept(&self) -> Kept {
+        if compressed(&self.url, self.max).is_none() { Kept::Nothing }
+        else if !self.service { Kept::NotAllowed }
+        else if self.private { Kept::Private }
+        else if self.known() { Kept::Cookie }
+        else { Kept::Failed }
+    }
+}
+
+/// A head as JSON, and the picture.
+pub type Picture = (Vec<u8>, Vec<u8>);
+
+/// What the engine can be told at once about a picture it asks for.
+pub enum Answer {
+    Ready(Picture),
+    /// The engine gets it itself.
+    Full(Kept),
+    /// It is on its way: [`wait`] has it. Whether any page may read it: such a
+    /// picture is one that everybody gets.
+    Later(u64, bool),
+    /// The same, but the engine has enough of those to wait for.
+    Crowded(u64),
+}
+
+/// Pictures the engine is promised at once. It keeps a thread waiting for each,
+/// and has six to eight for all it reads this way, scripts included.
+const AT_ONCE: usize = 4;
+/// How long a question may take to answer when there are that many already.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// One that nobody came for, because the page was left.
+const LEFT: Duration = Duration::from_secs(60);
+type Made = Option<(Picture, Kept)>;
+static COMING: Mutex<Vec<(u64, Instant, oneshot::Receiver<Made>)>> = Mutex::new(Vec::new());
+static NEXT: AtomicU64 = AtomicU64::new(1);
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+/// Pictures only the engine itself can get.
+static LOST: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// One of the places of [`AT_ONCE`].
+struct Place;
+impl Place {
+    fn take() -> Option<Place> { WAITING.try_update(Relaxed, Relaxed, |n| (n < AT_ONCE).then_some(n + 1)).ok().map(|_| Place) }
+}
+impl Drop for Place { fn drop(&mut self) { WAITING.fetch_sub(1, Relaxed); } }
+
+/// What to do about a picture. Hardly ever waits: older engines ask one
+/// question at a time, so that every script would wait as well.
+pub async fn answer(ask: Ask, cache: &Path) -> Answer {
+    match begin(ask, cache) {
+        Answer::Crowded(id) => match timeout(PATIENCE, wait(id)).await {
+            Ok(Some((small, Kept::Nothing))) => Answer::Ready(small),
+            _ => Answer::Full(Kept::Failed),
+        },
+        a => a,
+    }
+}
+
+fn begin(ask: Ask, cache: &Path) -> Answer {
+    let kept = ask.kept();
+    let service = compressed(&ask.url, ask.max).filter(|_| kept == Kept::Failed);
+    let own = shrink(&ask.url, ask.max);
+    for small in service.iter().chain(&own) {
+        let key = name(small);
+        if let Some(hit) = read_cached(&cache.join(&key)) {
+            return Answer::Ready(with_size(hit, &key));
+        }
+    }
+    if own.is_none() && (service.is_none() || resting(&ask.url)) { return Answer::Full(kept) }
+    let open = service.is_some();
+    // Its server would have to allow the page to read it, and that is not known yet.
+    let asks = !open && ask.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("origin"));
+    if asks || LOST.lock().unwrap().contains(&ask.url) { return Answer::Full(if kept == Kept::Nothing { Kept::Failed } else { kept }) }
+    let (url, cache) = (ask.url.clone(), cache.to_owned());
+    let place = Place::take();
+    let placed = place.is_some();
+    let made = async move {
+        let _place = place;
+        match picture(&ask, &cache).await {
+            Ok(small) => Some((small, Kept::Nothing)),
+            // A host that knows the user may want to hear who asks. Only the engine can say so.
+            // And one that is not promised yet, the engine can still get itself.
+            Err(_) if ask.private || ask.known() || !placed => None,
+            Err(why) => whole(&ask).await.ok().map(|p| (p, why)),
+        }
+    };
+    let id = promise(url, made);
+    if placed { Answer::Later(id, open) } else { Answer::Crowded(id) }
+}
+
+/// Sizes of the originals of what the service made, until the engine has it.
+static UNSEEN: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+fn with_size((head, body): Picture, key: &str) -> Picture {
+    let Some(was) = UNSEEN.lock().unwrap().remove(key) else { return (head, body) };
+    let head = match serde_json::from_slice::<serde_json::Value>(&head) {
+        Ok(mut h) => { h["was"] = was.into(); h.to_string().into_bytes() }
+        Err(_) => head,
+    };
+    (head, body)
+}
+
+/// Has the service make all of these at once. They are what a page has asked
+/// the engine for, and the engine will come for them a few at a time.
+pub fn ahead(asks: Vec<Ask>, cache: &Path) {
+    static MANY: Semaphore = Semaphore::const_new(24);
+    for ask in asks {
+        if ask.kept() != Kept::Failed || resting(&ask.url) { continue }
+        let Some(key) = compressed(&ask.url, ask.max).map(|small| name(&small)) else { continue };
+        if is_fresh(&cache.join(&key)) { continue }
+        let cache = cache.to_owned();
+        net::rt().spawn(async move {
+            let _turn = MANY.acquire().await;
+            let _ = light(&ask.url, ask.max, &cache).await;
+        });
+    }
+}
+
+/// Has it made meanwhile, for [`wait`].
+fn promise(url: String, making: impl Future<Output = Made> + Send + 'static) -> u64 {
+    let (tell, made) = oneshot::channel();
+    let id = NEXT.fetch_add(1, Relaxed);
+    {
+        let mut coming = COMING.lock().unwrap();
+        coming.retain(|(_, since, _)| since.elapsed() < LEFT);
+        coming.push((id, Instant::now(), made));
+    }
+    net::rt().spawn(async move {
+        let made = making.await;
+        if made.is_none() {
+            let mut lost = LOST.lock().unwrap();
+            if lost.len() >= 200 { lost.remove(0); }
+            lost.push(url);
+        }
+        let _ = tell.send(made);
+    });
+    id
+}
+
+/// The picture promised by [`begin`], and why it came in full if it did.
+/// Nothing when it could not be had: the engine then asks again, for itself.
+pub async fn wait(id: u64) -> Made {
+    let made = {
+        let mut coming = COMING.lock().unwrap();
+        let i = coming.iter().position(|c| c.0 == id)?;
+        coming.swap_remove(i).2
+    };
+    made.await.ok().flatten()
+}
+
+/// Was this one promised, and then not to be had?
+pub fn lost(url: &str) -> bool { LOST.lock().unwrap().iter().any(|l| l == url) }
+
+/// The picture as its own server has it.
+async fn whole(ask: &Ask) -> io::Result<Picture> {
+    let mut r = net::http().get(&ask.url);
+    for (k, v) in &ask.headers { r = r.header(k, v) }
+    let r = r.timeout(Duration::from_secs(20)).send().await.map_err(io::Error::other)?;
+    let get = |n: h::HeaderName| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+    let mime = get(h::CONTENT_TYPE);
+    if !r.status().is_success() || !mime.starts_with("image/") { return Err(io::Error::other("not a picture")) }
+    let head = serde_json::to_vec(&ImageHead { mime: mime.split(';').next().unwrap_or_default().trim().to_owned(), headers: Vec::new() })?;
+    Ok((head, r.bytes().await.map_err(io::Error::other)?.to_vec()))
+}
+
 /// The picture made as small as it may be, or why it is not. Kotlin gives what
 /// only it knows; everything is decided here.
-pub async fn picture(ask: &Ask, cache: &Path) -> Result<(Vec<u8>, Vec<u8>), Kept> {
-    let mut kept = if compressed(&ask.url, ask.max).is_none() { Kept::Nothing }
-        else if !ask.service { Kept::NotAllowed }
-        else if ask.private { Kept::Private }
-        else if ask.cookies.iter().any(|(name, hidden)| personal(name, *hidden)) { Kept::Cookie }
-        else { Kept::Failed };
-    if kept == Kept::Failed && let Ok(small) = light(&ask.url, ask.max, cache).await { return Ok(small) }
+pub async fn picture(ask: &Ask, cache: &Path) -> Result<Picture, Kept> {
+    let mut kept = ask.kept();
+    if kept == Kept::Failed && let Ok((key, small)) = light(&ask.url, ask.max, cache).await { return Ok(with_size(small, &key)) }
     // Its own server may have a smaller one, whoever the user is there.
     let Some(small) = shrink(&ask.url, ask.max) else { return Err(kept) };
     if kept == Kept::Nothing { kept = Kept::Failed }
@@ -254,15 +419,32 @@ static REFUSED: Mutex<Option<HashMap<String, u8>>> = Mutex::new(None);
 fn now() -> u64 { SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn rest(seconds: u64) { REST.store(now() + seconds, Relaxed); MISSES.store(0, Relaxed); }
 
+fn host_of(url: &str) -> String { Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default() }
+
+/// Is the service left alone, or at least with pictures from this host?
+fn resting(url: &str) -> bool {
+    now() < REST.load(Relaxed) || REFUSED.lock().unwrap().as_ref().and_then(|r| r.get(&host_of(url)).copied()).unwrap_or(0) >= 3
+}
+
 /// The picture made small by the service. It is told the address and nothing
 /// else: no cookies, no page it is on.
-pub async fn light(url: &str, max: u32, cache: &Path) -> io::Result<(Vec<u8>, Vec<u8>)> {
+pub async fn light(url: &str, max: u32, cache: &Path) -> io::Result<(String, Picture)> {
     let small = compressed(url, max).ok_or(io::ErrorKind::Unsupported)?;
-    let file = cache.join(name(&small));
-    if let Some(hit) = read_cached(&file) { return Ok(hit) }
-    let host = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-    let refused = || REFUSED.lock().unwrap().as_ref().and_then(|r| r.get(&host).copied()).unwrap_or(0);
-    if now() < REST.load(Relaxed) || refused() >= 3 { return Err(io::ErrorKind::ConnectionRefused.into()) }
+    let key = name(&small);
+    let file = cache.join(&key);
+    if let Some(hit) = read_cached(&file) { return Ok((key, hit)) }
+    // Once, however many ask.
+    static MAKING: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+    let one = MAKING.lock().unwrap().entry(key.clone()).or_default().clone();
+    let Ok(_turn) = one.try_lock() else {
+        let _ = one.lock().await;
+        return read_cached(&file).map(|hit| (key, hit)).ok_or(io::ErrorKind::NotFound.into());
+    };
+    struct Done<'a>(&'a str);
+    impl Drop for Done<'_> { fn drop(&mut self) { MAKING.lock().unwrap().remove(self.0); } }
+    let _done = Done(&key);
+    let host = host_of(url);
+    if resting(url) { return Err(io::ErrorKind::ConnectionRefused.into()) }
 
     let miss = |e: reqwest::Error| {
         if MISSES.fetch_add(1, Relaxed) >= 4 { rest(120) }
@@ -280,12 +462,18 @@ pub async fn light(url: &str, max: u32, cache: &Path) -> io::Result<(Vec<u8>, Ve
     let was = r.headers().get("x-upstream-response-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
     let body = r.bytes().await.map_err(miss)?.to_vec();
     MISSES.store(0, Relaxed);
-    let head = |was| serde_json::to_vec(&ImageHead {
-        mime: mime.split(';').next().unwrap_or_default().trim().to_owned(), was,
+    let head = serde_json::to_vec(&ImageHead {
+        mime: mime.split(';').next().unwrap_or_default().trim().to_owned(),
         headers: vec![("access-control-allow-origin".into(), "*".into()), ("cache-control".into(), "max-age=604800".into())],
-    });
-    let _ = write_cached(&file, &head(None)?, &body);
-    Ok((head(was)?, body))
+    })?;
+    if let Some(was) = was {
+        let mut unseen = UNSEEN.lock().unwrap();
+        if unseen.len() >= 500 { unseen.clear(); }
+        unseen.insert(key.clone(), was);
+    }
+    let _ = write_cached(&file, &head, &body);
+    drop(_done);
+    Ok((key, (head, body)))
 }
 
 const SAMPLE: u64 = 6;
@@ -295,13 +483,11 @@ static SAVED: AtomicU64 = AtomicU64::new(0);
 /// Estimated bytes saved since the last call.
 pub fn take_saved() -> u64 { SAVED.swap(0, Relaxed) }
 
+/// The app may also find `was` in it: bytes of the original, where known, told once.
 #[derive(Serialize)]
 pub struct ImageHead {
     pub mime: String,
     pub headers: Vec<(String, String)>,
-    /// Bytes of the original, when known. Left out of the cache: what comes from there saves nothing more.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub was: Option<u64>,
 }
 
 fn name(url: &str) -> String { Sha256::digest(url.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect() }
@@ -327,7 +513,6 @@ pub async fn fetch(url: &str, original: Option<&str>, headers: &[(String, String
     let keep = [h::ACCESS_CONTROL_ALLOW_ORIGIN, h::CACHE_CONTROL, h::HeaderName::from_static("cross-origin-resource-policy")];
     let head = serde_json::to_vec(&ImageHead {
         mime: mime.split(';').next().unwrap_or_default().trim().to_owned(),
-        was: None,
         headers: keep.into_iter().map(|k| (k.to_string(), get(k))).filter(|(_, v)| !v.is_empty()).collect(),
     })?;
     let body = r.bytes().await.map_err(io::Error::other)?.to_vec();
@@ -345,9 +530,12 @@ pub async fn fetch(url: &str, original: Option<&str>, headers: &[(String, String
     Ok((head, body))
 }
 
-fn read_cached(file: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
-    let age = SystemTime::now().duration_since(fs::metadata(file).ok()?.modified().ok()?).unwrap_or_default();
-    if age > FRESH { return None }
+fn is_fresh(file: &Path) -> bool {
+    fs::metadata(file).and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() <= FRESH)
+}
+
+fn read_cached(file: &Path) -> Option<Picture> {
+    if !is_fresh(file) { return None }
     let mut data = fs::read(file).ok()?;
     let n = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
     let body = (data.len() >= 4 + n).then(|| data.split_off(4 + n))?;
@@ -463,11 +651,45 @@ mod tests {
         is("http://images.unsplash.com/photo-1?w=1920", 720, None);
     }
 
+    #[tokio::test]
+    async fn a_page_does_not_wait() {
+        let gif = || Some(((b"{}".to_vec(), b"GIF".to_vec()), Kept::Nothing));
+        let slow = |i: usize, made: Made| promise(format!("https://a.com/{i}"), async move { tokio::time::sleep(Duration::from_millis(300)).await; made });
+        let start = Instant::now();
+        let ids: Vec<_> = (0..AT_ONCE).map(|i| slow(i, gif().filter(|_| i != 0))).collect();
+        assert!(start.elapsed() < Duration::from_millis(100));
+        for (i, id) in ids.iter().enumerate() { assert_eq!(wait(*id).await.is_some(), i != 0) }
+        // On their way together, not one after the other.
+        assert!(start.elapsed() < Duration::from_millis(900));
+        assert!(wait(ids[1]).await.is_none());
+        assert!(lost("https://a.com/0") && !lost("https://a.com/1"));
+
+        // More would keep the engine from reading anything else.
+        let places: Vec<_> = (0..AT_ONCE).map_while(|_| Place::take()).collect();
+        assert!(places.len() == AT_ONCE && Place::take().is_none());
+        drop(places);
+        assert!(Place::take().is_some());
+
+        // One that is lost is left to the engine from then on, as is one nobody could make smaller.
+        let ask = |url: &str, origin: bool| Ask { url: url.into(), max: 480, headers: origin.then(|| ("Origin".into(), "https://b.com".into())).into_iter().collect(), service: false, private: false, cookies: vec![] };
+        let why = |a| match begin(a, Path::new("/nowhere")) { Answer::Full(why) => why, _ => panic!() };
+        assert_eq!(why(ask("https://a.com/a.jpg", false)), Kept::NotAllowed);
+        assert_eq!(why(ask("https://a.com/cdn-cgi/image/width=2000/a.jpg", true)), Kept::NotAllowed);
+    }
+
     #[test]
     fn cache_round_trip() {
         let dir = std::env::temp_dir().join(format!("nazo-saver-{}", std::process::id()));
         write_cached(&dir.join("k"), b"head", b"body").unwrap();
         assert_eq!(read_cached(&dir.join("k")).unwrap(), (b"head".to_vec(), b"body".to_vec()));
+
+        // One the service made ahead still tells what it saved, once.
+        let ask = || Ask { url: "https://awal.com/a.jpg".into(), max: 480, headers: vec![], service: true, private: false, cookies: vec![] };
+        let key = name(&compressed("https://awal.com/a.jpg", 480).unwrap());
+        write_cached(&dir.join(&key), br#"{"mime":"image/webp","headers":[]}"#, b"body").unwrap();
+        UNSEEN.lock().unwrap().insert(key, 100);
+        let head = || match begin(ask(), &dir) { Answer::Ready((head, _)) => String::from_utf8(head).unwrap(), _ => panic!() };
+        assert!(head().contains(r#""was":100"#) && !head().contains("was"));
         fs::remove_dir_all(dir).unwrap();
     }
 }

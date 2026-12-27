@@ -11,7 +11,7 @@ let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(execSync('npm root -g').toString().trim() + '/playwright')); }
 const js = name => readFileSync(new URL(`../app/src/main/assets/js/${name}.js`, import.meta.url), 'utf8');
 const scriptlets = host => readFileSync(`${process.argv[2]}/${host}.js`, 'utf8');
-const config = { blocking: true, background: true, saver: true, maxHeight: 720, noAv1: true, noVp9: true, sponsor: true, cosmetics: true };
+const config = { blocking: true, background: true, saver: true, ahead: true, maxHeight: 720, noAv1: true, noVp9: true, sponsor: true, cosmetics: true };
 const withConfig = s => s.replace('/*CONFIG*/{}', JSON.stringify(config));
 
 const reply = {
@@ -162,6 +162,42 @@ const checks = {
     // A phone may never have updated its WebView: one word it does not know and the whole script is dead.
     async 'scripts can be read by the WebView of Android 11'() {
         for (const name of [ 'content', 'keyboard', 'page' ]) assert.doesNotMatch(js(name), /(\?\?|\|\||&&)=/, name);
+    },
+    async 'a picture the data saver lost is asked for once more'() {
+        const context = await browser.newContext();
+        const p = await context.newPage();
+        const asked = {};
+        const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+        await p.route('**/*', r => {
+            const path = new URL(r.request().url()).pathname;
+            if (path === '/') return r.fulfill({ contentType: 'text/html', body: '<img src=/lost.gif><img srcset="/lost2.gif 1x, /big.gif 9x"><picture><source srcset="/lost3.gif 100w"><img src=/other.gif></picture><img src=/none.gif>' });
+            asked[path] = (asked[path] ?? 0) + 1;
+            return /^.lost/.test(path) && asked[path] > 1 ? r.fulfill({ contentType: 'image/gif', body: gif }) : r.abort();
+        });
+        await p.addInitScript(`globalThis.port = { postMessage: m => {
+            m = JSON.parse(m);
+            if (m.t === 'picture' && m.urls.some(u => u.includes('/lost'))) setTimeout(() => port.onmessage({ data: JSON.stringify(m) }), 50);
+        } }; globalThis.nazo = port;`);
+        await p.addInitScript({ content: withConfig(js('content')) });
+        await p.goto('https://berita.example/');
+        await p.waitForFunction(() => [ ...document.images ].filter(i => i.naturalWidth > 0).length === 3, null, { timeout: 5000 });
+        assert.equal(asked['/none.gif'], 1);
+    },
+    async 'pictures the engine waits for are told ahead, once'() {
+        const context = await browser.newContext();
+        const p = await context.newPage();
+        const held = [];
+        await p.route('**/*', r => new URL(r.request().url()).pathname === '/'
+            ? r.fulfill({ contentType: 'text/html', body: '<div style="height:9000px"><img src=/a.jpg><img src=/a.jpg><img srcset="/b.jpg 1x, /c.jpg 9x"></div><img loading=lazy src=/far.jpg><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">' })
+            : void held.push(r));
+        await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => sent.push(JSON.parse(m)) }; globalThis.nazo = port;`);
+        await p.addInitScript({ content: withConfig(js('content')) });
+        await p.goto('https://berita.example/', { waitUntil: 'commit' });
+        await p.waitForFunction(() => sent.some(m => m.t === 'ahead'), null, { timeout: 5000 });
+        await p.evaluate(() => { document.body.append(document.createElement('p'), Object.assign(new Image(), { src: '/d.jpg' })); });
+        await p.waitForFunction(() => sent.filter(m => m.t === 'ahead').length === 2, null, { timeout: 5000 });
+        assert.deepEqual((await p.evaluate(() => sent.filter(m => m.t === 'ahead').map(m => m.urls))).map(l => l.map(u => u.slice(-5))), [ [ 'a.jpg' ], [ 'd.jpg' ] ]);
+        await context.close();
     },
     // What a work site answers once the session is over: nothing but a script.
     async 'an alert in a page of one script is shown, and leads on'() {

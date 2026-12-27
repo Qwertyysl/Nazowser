@@ -152,10 +152,17 @@ object Blocker {
         val saver = saverFor(page)
         if (saver != Saver.OFF && r.method == "GET" && kindOf(r) == "image") {
             val answer = Native.picture(ask(url, headers, page, saver), images) ?: return null
+            fun lightened(saved: Long) { tab?.lighten(saved); Stats.lightened(hostOf(page), saved) }
             if (answer.size == 1) { tab?.leave(answer[0].toInt()); return null }
+            if (answer.size == 9) {
+                val b = ByteBuffer.wrap(answer).order(ByteOrder.LITTLE_ENDIAN)
+                val id = b.long
+                val coming = Coming({ Native.awaitPicture(id) }) { why, saved -> if (why == 0) lightened(saved) else tab?.leave(why) }
+                // The engine looks at the picture itself to tell what kind it is.
+                return WebResourceResponse("image/webp", null, 200, "OK", if (b.get() == 1.toByte()) mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "max-age=604800") else emptyMap(), coming)
+            }
             val (picture, saved) = picture(answer) ?: return null
-            tab?.lighten(saved)
-            Stats.lightened(hostOf(page), saved)
+            lightened(saved)
             return picture
         }
         return null
@@ -262,6 +269,33 @@ object Blocker {
         val body = data.substringAfter(',')
         val bytes = if (data.substringBefore(',').endsWith("base64")) Base64.decode(body, Base64.DEFAULT) else body.toByteArray()
         return WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
+    }
+
+    /** What a page has asked the engine for, told before the engine comes to each. */
+    fun ahead(tab: Tab, urls: List<String>) {
+        val page = tab.page ?: return
+        val saver = saverFor(page)
+        if (saver == Saver.OFF || !Settings.now.compress) return
+        scope.launch {
+            val wanted = urls.filter { it.startsWith("https://") && (!active(page) || Native.check(it, page, "image") == null) }
+            Native.picturesAhead("[" + wanted.joinToString(",") { ask(it, emptyMap(), page, saver) } + "]", images)
+        }
+    }
+
+    /** A picture on its way. Waits for it only when it is read, so that the page need not. */
+    internal class Coming(private val wait: () -> ByteArray?, private val came: (why: Int, saved: Long) -> Unit) : InputStream() {
+        private var picture: ByteArrayInputStream? = null
+        private fun get() = picture ?: run {
+            val answer = wait() ?: throw IOException("lost")
+            val head = ByteBuffer.wrap(answer).order(ByteOrder.LITTLE_ENDIAN).getInt(1)
+            val size = answer.size - 5 - head
+            came(answer[0].toInt(), (JSONObject(String(answer, 5, head)).optLong("was") - size).coerceAtLeast(0))
+            ByteArrayInputStream(answer, 5 + head, size).also { picture = it }
+        }
+        // Asked before anything is read.
+        override fun available() = picture?.available() ?: 0
+        override fun read() = get().read()
+        override fun read(b: ByteArray, off: Int, len: Int) = get().read(b, off, len)
     }
 
     /** The picture made smaller, and the bytes that saved where known. */

@@ -629,6 +629,16 @@ class ScreensTest {
         Settings.update { copy(compress = false) }
         assertEquals(listOf<Byte>(1), why("https://gambar.berita.com/a.jpg"))
         assertEquals(listOf<Byte>(0), why("https://10.0.0.5/a.jpg"))
+        // One on its way is waited for when it is read, not before.
+        var told: Pair<Int, Long>? = null
+        var waited = 0
+        val head = """{"mime":"image/webp","headers":[],"was":103}""".toByteArray()
+        val coming = app.nazowser.web.Blocker.Coming({ waited++; byteArrayOf(0, head.size.toByte(), 0, 0, 0) + head + byteArrayOf(7, 8, 9) }) { why, saved -> told = why to saved }
+        assertEquals(0 to 0, coming.available() to waited)
+        assertEquals(listOf<Byte>(7, 8, 9), coming.readBytes().toList())
+        assertEquals((0 to 100L) to 1, told to waited)
+        assertTrue(runCatching { app.nazowser.web.Blocker.Coming({ null }) { _, _ -> }.read() }.exceptionOrNull() is java.io.IOException)
+        assertEquals(null to false, app.nazowser.core.Native.awaitPicture(12345) to app.nazowser.core.Native.lostPicture("https://gambar.berita.com/a.jpg"))
         Settings.update { copy(compress = true, signedIn = setOf("berita.example")) }
         assertEquals(listOf<Byte>(2), why("https://gambar.berita.com/a.jpg"))
         Settings.update { copy(signedIn = emptySet()) }

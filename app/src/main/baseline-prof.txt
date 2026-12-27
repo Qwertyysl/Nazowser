@@ -1,0 +1,4 @@
+# Compiled before the first start instead of along the way. Compose brings rules
+# of its own; these are for this app.
+HSPLapp/nazowser/**;->**(**)**
+Lapp/nazowser/**;

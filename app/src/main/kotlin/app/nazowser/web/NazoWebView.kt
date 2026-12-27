@@ -34,11 +34,17 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.CustomHeader
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
 import androidx.webkit.ScriptHandler
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebViewOutcomeReceiver
+import androidx.webkit.WebViewStartUpConfig
+import androidx.webkit.WebViewStartUpResult
+import androidx.webkit.WebViewStartupException
 import androidx.compose.ui.graphics.toArgb
 import app.nazowser.App
 import app.nazowser.BuildConfig
@@ -58,6 +64,38 @@ internal var bare = false
 
 /** False on WebViews too old for our page scripts: requests are still blocked, the rest is not there. */
 val scriptsSupported by lazy { has(WebViewFeature.DOCUMENT_START_SCRIPT) && has(WebViewFeature.WEB_MESSAGE_LISTENER) }
+
+/**
+ * Starts the engine while the app is still being drawn, for the most part off
+ * the main thread. Otherwise the first page would wait for all of it.
+ */
+object Engine {
+    /** Room for what pages may keep, so that they need not be fetched again. */
+    private const val CACHE = 256L shl 20
+
+    fun start(context: Context) {
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val config = WebViewStartUpConfig.Builder(pool).build()
+        runCatching { WebViewCompat.startUpWebView(context, config, object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
+            override fun onResult(result: WebViewStartUpResult?) { pool.shutdown(); ready(context) }
+            override fun onError(error: WebViewStartupException) { pool.shutdown() }
+        }) }
+    }
+
+    /** On the main thread, once the engine runs. */
+    private fun ready(context: Context) {
+        if (!has(WebViewFeature.MULTI_PROFILE)) return
+        val profile = ProfileStore.getInstance().getProfile(Profile.DEFAULT_PROFILE_NAME) ?: return
+        if (has(WebViewFeature.HTTP_CACHE_MANAGER)) runCatching {
+            // Not on a phone that is nearly full.
+            val room = CACHE.coerceAtMost(context.cacheDir.usableSpace / 20)
+            if (BuildConfig.DEBUG) android.util.Log.i("Nazowser", "cache ${profile.httpCache.quotaBytes} of its own accord ${profile.httpCache.defaultQuotaBytes}, room $room")
+            if (room > profile.httpCache.defaultQuotaBytes) profile.httpCache.quotaBytes = room else profile.httpCache.useDefaultQuota()
+        }
+        // The process the first page will run in.
+        if (Tabs.list.none { it.view != null } && has(WebViewFeature.WARM_UP_RENDERER_PROCESS)) runCatching { profile.warmUpRendererProcess() }
+    }
+}
 
 /** The page view. All dependence on Android's WebView engine is in this file. */
 @SuppressLint("ViewConstructor", "SetJavaScriptEnabled")
@@ -239,7 +277,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
     private fun script(name: String): String {
         val p = Settings.now
         val config = JSONObject()
-            .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("maxHeight", p.saver.videoHeight)
+            .put("blocking", p.blocking).put("background", p.background).put("saver", p.saver != Saver.OFF).put("ahead", p.saver != Saver.OFF && p.compress).put("maxHeight", p.saver.videoHeight)
             .put("noAv1", p.hardwareVideo && !Codecs.av1).put("noVp9", p.hardwareVideo && !Codecs.vp9)
             .put("sponsor", p.skipCategories.isNotEmpty()).put("cosmetics", p.blocking).put("keyboard", p.smartKeyboard).put("usual", p.usual).put("logins", p.logins).put("accent", "#%06x".format(app.nazowser.ui.seed(p, App.it).toArgb() and 0xffffff)).put("malay", p.language == app.nazowser.core.Language.MALAY).put("late", !scriptsSupported)
         return App.it.assets.open("js/$name.js").use { it.readBytes().decodeToString() }.replace("/*CONFIG*/{}", config.toString())
@@ -397,6 +435,8 @@ class Bridge(private val view: NazoWebView, private val tab: Tab) : WebViewCompa
             "generic" -> Tabs.work({ Native.genericCss(text) }) { css ->
                 if (!css.isNullOrEmpty()) answer(JSONObject().put("t", "css").put("css", css))
             }
+            "ahead" -> m.optJSONArray("urls")?.let { a -> Blocker.ahead(tab, List(a.length().coerceAtMost(100)) { a.optString(it).take(2048) }) }
+            "picture" -> m.optJSONArray("urls")?.let { a -> if ((0 until a.length().coerceAtMost(30)).any { Native.lostPicture(a.optString(it).take(8192)) }) answer(JSONObject().put("t", "picture").put("id", m.optInt("id"))) }
             "near" -> Near.to(m.optString("url").take(300), tab.page)
             "segments" -> {
                 val id = m.optString("id")

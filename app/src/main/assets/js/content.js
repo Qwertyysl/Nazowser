@@ -290,8 +290,54 @@
         else if (m.t === 'css') addCss(m.css);
         else if (m.t === 'control') control(m);
         else if (m.t === 'blob' || m.t === 'resend') saveBlob(m);
+        else if (m.t === 'picture') again(m.id);
         else if (m.t === 'segments' && m.id === videoId) segments = m.list;
     };
+
+    // ---- Pictures ------------------------------------------------------
+
+    // The data saver promised a picture and could not get it: ask once more,
+    // and the engine gets it itself.
+    const missing = new Map();
+    const again = id => { const img = missing.get(id); missing.delete(id); if (img?.isConnected) { if (img.srcset) img.srcset = img.srcset; else img.src = img.src; } };
+    if (config.saver) {
+        let id = 0;
+        const tried = new WeakSet();
+        const full = u => { try { return new URL(u, document.baseURI).href; } catch { return ''; } };
+        addEventListener('error', e => {
+            const img = e.target;
+            if (!(img instanceof HTMLImageElement) || tried.has(img)) return;
+            tried.add(img);
+            // The engine does not tell which one of several it took.
+            const sets = [ img, ...(img.parentNode?.localName === 'picture' ? img.parentNode.querySelectorAll('source') : []) ].map(n => n.srcset).filter(Boolean);
+            const urls = [ img.currentSrc, img.src, ...sets.flatMap(s => s.split(/,\s+|\s+/).map(full)) ].filter(u => /^https?:/.test(u));
+            if (!urls.length) return;
+            missing.set(++id, img);
+            send({ t: 'picture', id, urls: [ ...new Set(urls) ].slice(0, 30) });
+        }, true);
+    }
+
+    // The engine comes for pictures a few at a time. Told of all it waits for,
+    // the core gets them together. Not those that load only when scrolled to.
+    if (config.ahead) {
+        const told = new Set();
+        let due = 0;
+        const look = () => {
+            due = 0;
+            const urls = [];
+            for (const img of document.images) {
+                const url = img.src;
+                // Which one of several the engine takes cannot be told yet.
+                if (img.complete || img.loading === 'lazy' || img.srcset || told.has(url) || !url.startsWith('https:') || img.parentNode?.localName === 'picture') continue;
+                told.add(url);
+                if (urls.length < 100) urls.push(url);
+            }
+            if (urls.length) send({ t: 'ahead', urls });
+        };
+        const watch = new MutationObserver(() => { due = due || setTimeout(look, 20); });
+        watch.observe(document, { childList: true, subtree: true });
+        addEventListener('load', () => watch.disconnect(), { once: true });
+    }
 
     // ---- Links ---------------------------------------------------------
 
