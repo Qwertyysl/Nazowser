@@ -100,7 +100,8 @@ import kotlin.random.Random
 @Config(sdk = [36], qualifiers = "w400dp-h860dp-xhdpi")
 class ScreensTest {
     // No test asks the real one.
-    init { Updates.source = "http://127.0.0.1:9/" }
+    // Nor does the daily look, eight seconds after the start, come in between.
+    init { Updates.source = "http://127.0.0.1:9/"; app.nazowser.core.Settings.mark("updateChecked", System.currentTimeMillis()) }
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun shot(name: String) {

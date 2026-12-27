@@ -29,7 +29,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [28], qualifiers = "w400dp-h860dp-xhdpi")
 class Android9Test {
-    init { Updates.source = "http://127.0.0.1:9/" }
+    // Nor does the daily look, eight seconds after the start, come in between.
+    init { Updates.source = "http://127.0.0.1:9/"; app.nazowser.core.Settings.mark("updateChecked", System.currentTimeMillis()) }
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun shot(name: String) {
