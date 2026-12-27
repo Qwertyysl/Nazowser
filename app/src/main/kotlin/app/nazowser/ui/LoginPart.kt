@@ -1,6 +1,7 @@
 package app.nazowser.ui
 
 import android.os.Build
+import android.os.SystemClock
 import android.content.Intent
 import android.app.Activity
 import android.app.KeyguardManager
@@ -80,7 +81,8 @@ object Lock {
             val screen = activity.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(tr("See saved passwords", "Lihat kata laluan"), null)
             if (screen == null || activity !is ComponentActivity) return done(false)
             var launcher: ActivityResultLauncher<Intent>? = null
-            launcher = activity.activityResultRegistry.register("lock", ActivityResultContracts.StartActivityForResult()) { launcher?.unregister(); done(it.resultCode == Activity.RESULT_OK) }
+            // A name of its own each time: an answer that came too late must not open anything the next time.
+            launcher = activity.activityResultRegistry.register("lock-${SystemClock.elapsedRealtimeNanos()}", ActivityResultContracts.StartActivityForResult()) { launcher?.unregister(); done(it.resultCode == Activity.RESULT_OK) }
             return launcher.launch(screen)
         }
         BiometricPrompt.Builder(activity)
