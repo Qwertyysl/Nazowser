@@ -6,9 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Environment
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -89,7 +87,22 @@ object Downloads {
 
     // ---- New downloads --------------------------------------------------
 
-    fun request(url: String, agent: String?, disposition: String?, mime: String?, length: Long, tab: Tab?) {
+    /** What waits for the user to let the app save files at all. */
+    private val held = ArrayList<() -> Unit>()
+    private fun whenAllowed(then: () -> Unit) {
+        val permission = Shelf.permission ?: return then()
+        held += then
+        if (held.size == 1) Prompts.storage(permission) { yes ->
+            val all = held.toList()
+            held.clear()
+            if (yes) all.forEach { it() }
+            else Prompts.message.value = tr("Nothing can be saved without that. It can also be allowed in the phone's settings for Nazowser", "Tanpa kebenaran itu, tiada apa dapat disimpan. Ia juga boleh dibenarkan dalam tetapan telefon untuk Nazowser")
+        }
+    }
+
+    fun request(url: String, agent: String?, disposition: String?, mime: String?, length: Long, tab: Tab?) = whenAllowed { fetch(url, agent, disposition, mime, length, tab) }
+
+    private fun fetch(url: String, agent: String?, disposition: String?, mime: String?, length: Long, tab: Tab?) {
         val type = mime?.substringBefore(';')?.trim().orEmpty()
         if (url.startsWith("blob:")) { startBlob(url, type, tab); return }
         if (url.startsWith("data:")) { saveData(url); return }
@@ -124,7 +137,7 @@ object Downloads {
     }
     fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').take(150).ifEmpty { "download" }
 
-    fun start(offer: Offer, name: String, connections: Int) {
+    fun start(offer: Offer, name: String, connections: Int) = whenAllowed {
         Prompts.notice.value = Prompts.Notice(clean(name))
         scope.launch {
             val v = ContentValues().apply {
@@ -173,7 +186,7 @@ object Downloads {
     private fun launchNative(d: Download) {
         try {
             var file = d.file
-            var fd = if (file.isEmpty()) null else runCatching { app.contentResolver.openFileDescriptor(Uri.parse(file), "rw") }.getOrNull()
+            var fd = if (file.isEmpty() || Shelf.gone(Uri.parse(file))) null else runCatching { app.contentResolver.openFileDescriptor(Uri.parse(file), "rw") }.getOrNull()
             if (fd == null) {
                 // New, or the file was deleted behind our back: start over.
                 progress(d.id).delete()
@@ -192,15 +205,7 @@ object Downloads {
     private fun create(name: String, mime: String): Uri {
         // Android adds an ending of its own to a name that does not fit the type.
         val type = typeOf(name) ?: mime.takeIf { it.contains('/') && '.' !in name } ?: "application/octet-stream"
-        return app.contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, type)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Nazowser")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }) ?: error("MediaStore")
-    }
-    private fun publish(file: String) {
-        app.contentResolver.update(Uri.parse(file), ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        return Shelf.create(app, name, type)
     }
 
     private fun watch() {
@@ -232,7 +237,7 @@ object Downloads {
         val error = if (s.isNull("error")) null else s.getString("error")
         when (s.getString("phase")) {
             "done" -> {
-                publish(d.file)
+                Shelf.publish(app, Uri.parse(d.file))
                 Native.removeDownload(d.id)
                 change(d.id) { live.copy(state = State.DONE, speed = 0, active = 0, error = null, total = done, segments = emptyList()) }
                 get(d.id)?.let { announce(it); DownloadService.finished(it) }
@@ -283,7 +288,9 @@ object Downloads {
     }
 
     /** Resumes paused downloads and retries failed ones. */
-    fun resume(ids: Collection<Long>) {
+    fun resume(ids: Collection<Long>) = whenAllowed { goOn(ids) }
+
+    private fun goOn(ids: Collection<Long>) {
         scope.launch {
             ids.mapNotNull(::get).filter { it.state == State.PAUSED || it.state == State.FAILED || it.state == State.WAITING }.forEach { d ->
                 attempts.remove(d.id)
@@ -301,7 +308,7 @@ object Downloads {
         ids.mapNotNull(::get).forEach { d ->
             Native.removeDownload(d.id)
             progress(d.id).delete()
-            if (d.file.isNotEmpty() && (files || d.state != State.DONE)) runCatching { app.contentResolver.delete(Uri.parse(d.file), null, null) }
+            if (d.file.isNotEmpty() && (files || d.state != State.DONE)) runCatching { Shelf.delete(app, Uri.parse(d.file)) }
             Db.db.delete("downloads", "id=?", arrayOf("${d.id}"))
             attempts.remove(d.id)
             since.remove(d.id)
@@ -337,7 +344,7 @@ object Downloads {
         trash.value = null
         val (ids, stop) = stopped to stopping
         stopped = emptyList()
-        if (ids.isNotEmpty()) scope.launch { stop?.join(); resume(ids) }
+        if (ids.isNotEmpty()) scope.launch { stop?.join(); goOn(ids) }
     }
 
     private fun opening(d: Download): Intent {
@@ -384,7 +391,7 @@ object Downloads {
     }
 
     /** A file a server made from a form: the page sends the form again and hands over the answer. */
-    fun fromForm(bridge: Bridge, url: String, disposition: String?, mime: String?) {
+    fun fromForm(bridge: Bridge, url: String, disposition: String?, mime: String?) = whenAllowed {
         val type = mime?.substringBefore(';')?.trim().orEmpty()
         val name = fileName(url, disposition, type)
         Prompts.notice.value = Prompts.Notice(name)
@@ -409,7 +416,7 @@ object Downloads {
             b.size += data.size
             if (m.optBoolean("failed")) {
                 blobs.remove(token)
-                app.contentResolver.delete(b.uri, null, null)
+                Shelf.delete(app, b.uri)
                 Prompts.message.value = tr("That file could not be saved", "Fail itu tak dapat disimpan")
             } else if (m.optBoolean("last")) { blobs.remove(token); keep(b.uri, b.name, b.mime, b.size, SystemClock.elapsedRealtime() - b.start) }
         }
@@ -429,7 +436,7 @@ object Downloads {
     }
 
     private fun keep(uri: Uri, name: String, mime: String, size: Long, took: Long = 0) {
-        publish(uri.toString())
+        Shelf.publish(app, uri)
         val v = ContentValues().apply {
             put("url", ""); put("name", name); put("mime", mime); put("file", uri.toString()); put("headers", "{}"); put("connections", 1)
             put("total", size); put("done", size); put("normal", 0); put("boosted", 0); put("state", State.DONE.name); put("time", System.currentTimeMillis()); put("took", took)

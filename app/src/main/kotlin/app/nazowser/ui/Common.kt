@@ -7,6 +7,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -77,6 +80,13 @@ fun Context.shareText(text: String) = startActivity(Intent.createChooser(Intent(
 @Composable
 fun offerDefaultBrowser(): (() -> Unit)? {
     val context = LocalContext.current
+    if (Build.VERSION.SDK_INT < 29) {
+        // Android 9 can only be sent to its own list of default apps.
+        fun ours() = context.packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == context.packageName
+        var ours by remember { mutableStateOf(ours()) }
+        LifecycleResumeEffect(Unit) { ours = ours(); onPauseOrDispose {} }
+        return if (ours) null else { -> runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } }
+    }
     val roles = remember { context.getSystemService(RoleManager::class.java) }
     var held by remember { mutableStateOf(roles.isRoleHeld(RoleManager.ROLE_BROWSER)) }
     // Also changes in the system's own settings.

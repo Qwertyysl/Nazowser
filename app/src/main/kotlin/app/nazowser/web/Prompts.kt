@@ -71,6 +71,9 @@ object Prompts {
             callback.invoke(origin, it, false)
         })
 
+    fun storage(permission: String, answer: (Boolean) -> Unit) =
+        replace(Ask(tr("This Android version asks you first before an app may save files in the Download folder.", "Versi Android ini tanya kau dulu sebelum app boleh simpan fail dalam folder Download."), listOf(permission), answer = answer))
+
     fun resubmit(answer: (Boolean) -> Unit) =
         replace(Ask(tr("This page is the result of a form you sent. To reload it, the form has to be sent once more.", "Laman ini hasil daripada borang yang kau hantar. Untuk muat semula, borang itu perlu dihantar sekali lagi."), emptyList(), tr("Send the form again?", "Hantar semula borang?"), tr("Send", "Hantar"), tr("Cancel", "Batal"), answer))
 

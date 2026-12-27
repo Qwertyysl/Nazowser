@@ -20,7 +20,7 @@ android {
 
     defaultConfig {
         applicationId = "app.nazowser"
-        minSdk = 30
+        minSdk = 28
         targetSdk = 37
         versionCode = version[0] * 10_000 + version[1] * 100 + version[2]
         versionName = version.joinToString(".")
@@ -123,7 +123,7 @@ androidComponents.onVariants { variant ->
         sources.from(rust.dir("src"), rust.file("Cargo.toml"), rust.file("Cargo.lock"))
         abis = providers.gradleProperty("nazo.abis").orElse("arm64-v8a,armeabi-v7a,x86_64").map { it.split(',') }
         ndk = android.ndkVersion
-        minSdk = 30
+        minSdk = 28
         // `host` is optimised too, but skips the slow link-time step.
         profile = if (variant.debuggable) "host" else "release"
         sdk = androidComponents.sdkComponents.sdkDirectory

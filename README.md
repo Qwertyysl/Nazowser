@@ -1,6 +1,6 @@
 # Nazowser
 
-Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS sendiri, YouTube tanpa iklan. Android 11 ke atas.
+Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS sendiri, YouTube tanpa iklan. Android 9 ke atas.
 
 ## Apa yang ada
 

@@ -79,7 +79,8 @@ object Db {
 
     fun visit(url: String, title: String) = io.execute {
         db.execSQL(
-            "INSERT INTO history VALUES(?1,?2,?3,1) ON CONFLICT(url) DO UPDATE SET title=?2, time=?3, visits=visits+1",
+            // Not "ON CONFLICT ... DO UPDATE": Android 9 and 10 do not know it.
+            "INSERT OR REPLACE INTO history VALUES(?1,?2,?3,1+IFNULL((SELECT visits FROM history WHERE url=?1),0))",
             arrayOf<Any>(url, title, System.currentTimeMillis()),
         )
     }
@@ -108,7 +109,7 @@ object Db {
 
     fun learnInput(site: String, field: String, value: String) = io.execute { learnInput(site, field, value, System.currentTimeMillis()) }
     fun learnInput(site: String, field: String, value: String, now: Long) = transaction {
-        db.execSQL("INSERT INTO inputs VALUES(?1,?2,?3,1,?4) ON CONFLICT(site,field,value) DO UPDATE SET n=n+1, last=?4", arrayOf<Any>(site, field, value, now))
+        db.execSQL("INSERT OR REPLACE INTO inputs VALUES(?1,?2,?3,1+IFNULL((SELECT n FROM inputs WHERE site=?1 AND field=?2 AND value=?3),0),?4)", arrayOf<Any>(site, field, value, now))
         // Names and remarks that differ each time must not push out the usual ones.
         for (usual in 0..1) db.execSQL(
             "DELETE FROM inputs WHERE site=?1 AND field=?2 AND (n>1)=?3 AND last<(SELECT last FROM inputs WHERE site=?1 AND field=?2 AND (n>1)=?3 ORDER BY last DESC LIMIT 1 OFFSET 39)",

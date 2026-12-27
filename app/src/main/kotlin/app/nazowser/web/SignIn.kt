@@ -5,6 +5,8 @@ import android.content.MutableContextWrapper
 import android.net.Uri
 import android.os.SystemClock
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import app.nazowser.App
 import app.nazowser.core.Db
 import app.nazowser.core.Login
 import app.nazowser.core.Logins
@@ -106,5 +108,10 @@ class SignIn(val id: String, val logins: List<Login>, private val reply: JavaScr
  * autofill, often one that sends them to an account, hears nothing of the forms.
  */
 class Around(base: Context) : MutableContextWrapper(base) {
-    override fun getSystemService(name: String): Any? = if (name == "autofill" && Settings.now.logins) null else super.getSystemService(name)
+    override fun getSystemService(name: String): Any? = if (name == "autofill" && Settings.now.logins && spared) null else super.getSystemService(name)
+
+    companion object {
+        /** False on engines from before 2020, which crash without it. `NazoWebView` then tells it nothing. */
+        private val spared by lazy { (WebViewCompat.getCurrentWebViewPackage(App.it)?.versionName?.substringBefore('.')?.toIntOrNull() ?: 999) >= 83 }
+    }
 }

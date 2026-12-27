@@ -23,6 +23,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.nazowser.App
 import app.nazowser.MainActivity
@@ -113,7 +114,7 @@ class PlaybackService : Service() {
         )
         val n = notification(m)
         try {
-            startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            ServiceCompat.startForeground(this, ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             foreground = true
         } catch (e: IllegalStateException) {
             // Resumed from the background without permission to do so.

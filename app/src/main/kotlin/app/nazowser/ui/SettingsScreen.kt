@@ -170,7 +170,7 @@ private fun Parts(p: Prefs, go: (Screen) -> Unit) {
     if (!scriptsSupported) Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), c.errorContainer) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Warning, null)
-            Text(tr("This phone's Android System WebView is too old, so the YouTube features do not work. Update it in the Play Store.", "Android System WebView telefon ini terlalu lama, jadi ciri YouTube tidak berfungsi. Kemas kini di Play Store."), style = MaterialTheme.typography.bodyMedium)
+            Text(tr("This phone's Android System WebView is too old, so much of this app does not work: YouTube without ads, saved passwords, hiding what ads leave behind. Update it in the Play Store.", "Android System WebView telefon ini terlalu lama, jadi banyak ciri app ini tidak berfungsi: YouTube tanpa iklan, kata laluan yang disimpan, menyorok sisa iklan. Kemas kini di Play Store."), style = MaterialTheme.typography.bodyMedium)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

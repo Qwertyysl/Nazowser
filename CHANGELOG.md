@@ -2,6 +2,11 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.8
+
+- Works on Android 9 and 10 too. On Android 9 the app asks once before it may save files in the Download folder
+- Before Android 11, saved passwords open with the phone's own lock screen: finger, PIN, pattern or password
+
 ## 0.2.7
 
 - One tap on a saved password now signs you in: it fills in the name and password and presses the sign-in button. If the page wants something else first, such as a branch or "I am not a robot", it stops there for you. Settings, Passwords has a switch for it

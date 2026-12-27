@@ -46,7 +46,7 @@ object Stats {
         if (all.isEmpty()) return
         Db.transaction {
             all.forEach { (k, n) ->
-                Db.db.execSQL("INSERT INTO stats VALUES(?1,?2,?3,?4) ON CONFLICT(day,kind,name) DO UPDATE SET n=n+?4", arrayOf<Any>(k.day, k.kind, k.name, n))
+                Db.db.execSQL("INSERT OR REPLACE INTO stats VALUES(?1,?2,?3,?4+IFNULL((SELECT n FROM stats WHERE day=?1 AND kind=?2 AND name=?3),0))", arrayOf<Any>(k.day, k.kind, k.name, n))
             }
             Db.db.execSQL("DELETE FROM stats WHERE day<?", arrayOf<Any>(today() - KEEP))
         }

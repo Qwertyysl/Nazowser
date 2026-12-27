@@ -1,5 +1,7 @@
 package app.nazowser.ui
 
+import android.os.Build
+import android.content.Intent
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -8,6 +10,9 @@ import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.CancellationSignal
 import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
@@ -70,6 +75,14 @@ object Lock {
     private fun system(activity: Activity, done: (Boolean) -> Unit) {
         // There is nothing to ask for; the screen says so.
         if (!has(activity)) return done(true)
+        // Before Android 11 the box for a finger has no way to a PIN. The lock screen itself takes either.
+        if (Build.VERSION.SDK_INT < 30) {
+            val screen = activity.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(tr("See saved passwords", "Lihat kata laluan"), null)
+            if (screen == null || activity !is ComponentActivity) return done(false)
+            var launcher: ActivityResultLauncher<Intent>? = null
+            launcher = activity.activityResultRegistry.register("lock", ActivityResultContracts.StartActivityForResult()) { launcher?.unregister(); done(it.resultCode == Activity.RESULT_OK) }
+            return launcher.launch(screen)
+        }
         BiometricPrompt.Builder(activity)
             .setTitle(tr("See saved passwords", "Lihat kata laluan"))
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)

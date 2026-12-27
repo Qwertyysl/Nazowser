@@ -8,12 +8,13 @@ import android.media.MediaCodecList
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Message
+import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
+import android.view.ViewStructure
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
@@ -32,6 +33,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.CustomHeader
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.Profile
@@ -173,9 +176,12 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         return true
     }
 
+    /** What the phone's autofill gets to see of a page, on engines that must have one: see `Around`. */
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) { if (!Settings.now.logins) super.onProvideAutofillVirtualStructure(structure, flags) }
+
     /** Not over a half-typed form, nor in a window or a full screen, where a page is easily lost. */
     private fun pullable() = Settings.now.pull && scrollY <= 0 && tab.fullscreen == null && Tabs.front.last() == tab && Tabs.current == tab &&
-        rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true
+        ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) != true
 
     /** Where the engine reports what neither the page nor a box in it could scroll. */
     override fun overScrollBy(dx: Int, dy: Int, x: Int, y: Int, rangeX: Int, rangeY: Int, maxX: Int, maxY: Int, touch: Boolean): Boolean {
@@ -378,7 +384,7 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
 /** Which formats this phone decodes without using the CPU. */
 private object Codecs {
     private fun hardware(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
-        !it.isEncoder && it.isHardwareAccelerated && it.supportedTypes.any { t -> t.equals(mime, true) }
+        !it.isEncoder && (if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated else !it.name.startsWith("OMX.google.")) && it.supportedTypes.any { t -> t.equals(mime, true) }
     }
     val av1 by lazy { hardware("video/av01") }
     val vp9 by lazy { hardware("video/x-vnd.on2.vp9") }

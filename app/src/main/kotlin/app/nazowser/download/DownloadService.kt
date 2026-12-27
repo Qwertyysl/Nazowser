@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.text.format.Formatter
 import android.util.Log
+import androidx.core.app.ServiceCompat
 import app.nazowser.App
 import app.nazowser.MainActivity
 import app.nazowser.R
@@ -34,7 +35,7 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == PAUSE) Downloads.pause(Downloads.list.value.map { it.id })
         try {
-            startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ServiceCompat.startForeground(this, ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } catch (e: IllegalStateException) {
             // Daily allowance used up: downloads go on while the app is open.
             Log.w("Nazowser", "download service refused", e)

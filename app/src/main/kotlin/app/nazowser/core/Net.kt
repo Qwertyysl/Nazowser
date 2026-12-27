@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.DnsResolver
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.SystemClock
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -87,6 +88,11 @@ object Net {
     /** How long the system's own DNS takes to answer, in ms, or -1. */
     suspend fun probeSystem(): Double {
         val network = cm.activeNetwork ?: return -1.0
+        // Android 9 only gives answers it may have kept, so its server is asked directly.
+        if (Build.VERSION.SDK_INT < 29) {
+            val ip = cm.getLinkProperties(network)?.dnsServers?.mapNotNull { it.hostAddress }?.firstOrNull { '%' !in it } ?: return -1.0
+            return Native.probeDns(JSONObject().put("kind", "udp").put("host", ip).put("ips", JSONArray(listOf(ip))).toString())
+        }
         val start = SystemClock.elapsedRealtimeNanos()
         val done = CompletableDeferred<Double>()
         DnsResolver.getInstance().rawQuery(
