@@ -170,7 +170,7 @@ const checks = {
         const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
         await p.route('**/*', r => {
             const path = new URL(r.request().url()).pathname;
-            if (path === '/') return r.fulfill({ contentType: 'text/html', body: '<img src=/lost.gif><img srcset="/lost2.gif 1x, /big.gif 9x"><picture><source srcset="/lost3.gif 100w"><img src=/other.gif></picture><img src=/none.gif>' });
+            if (path === '/') return r.fulfill({ contentType: 'text/html', body: '<img src=/lost.gif><img srcset="/lost2.gif 1x, /big.gif 9x"><picture><source srcset="/lost3.gif 100w"><img src=/other.gif></picture><img src=/lost4.gif onerror="this.onerror=null;this.src=\'/swap.gif\'"><img src=/none.gif>' });
             asked[path] = (asked[path] ?? 0) + 1;
             return /^.lost/.test(path) && asked[path] > 1 ? r.fulfill({ contentType: 'image/gif', body: gif }) : r.abort();
         });
@@ -180,7 +180,7 @@ const checks = {
         } }; globalThis.nazo = port;`);
         await p.addInitScript({ content: withConfig(js('content')) });
         await p.goto('https://berita.example/');
-        await p.waitForFunction(() => [ ...document.images ].filter(i => i.naturalWidth > 0).length === 3, null, { timeout: 5000 });
+        await p.waitForFunction(() => [ ...document.images ].filter(i => i.naturalWidth > 0 && !i.src.endsWith('/swap.gif')).length === 4, null, { timeout: 5000 });
         assert.equal(asked['/none.gif'], 1);
     },
     async 'pictures the engine waits for are told ahead, once'() {

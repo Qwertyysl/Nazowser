@@ -299,7 +299,14 @@
     // The data saver promised a picture and could not get it: ask once more,
     // and the engine gets it itself.
     const missing = new Map();
-    const again = id => { const img = missing.get(id); missing.delete(id); if (img?.isConnected) { if (img.srcset) img.srcset = img.srcset; else img.src = img.src; } };
+    const again = id => {
+        const m = missing.get(id);
+        missing.delete(id);
+        if (!m?.img.isConnected) return;
+        // As it was: the page may have put something else there meanwhile.
+        if (m.srcset) m.img.srcset = m.srcset;
+        if (m.src) m.img.src = m.src;
+    };
     if (config.saver) {
         let id = 0;
         const tried = new WeakSet();
@@ -312,7 +319,7 @@
             const sets = [ img, ...(img.parentNode?.localName === 'picture' ? img.parentNode.querySelectorAll('source') : []) ].map(n => n.srcset).filter(Boolean);
             const urls = [ img.currentSrc, img.src, ...sets.flatMap(s => s.split(/,\s+|\s+/).map(full)) ].filter(u => /^https?:/.test(u));
             if (!urls.length) return;
-            missing.set(++id, img);
+            missing.set(++id, { img, src: img.src, srcset: img.srcset });
             send({ t: 'picture', id, urls: [ ...new Set(urls) ].slice(0, 30) });
         }, true);
     }

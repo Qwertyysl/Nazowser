@@ -339,7 +339,9 @@ async fn whole(ask: &Ask) -> io::Result<Picture> {
     let r = r.timeout(Duration::from_secs(20)).send().await.map_err(io::Error::other)?;
     let get = |n: h::HeaderName| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
     let mime = get(h::CONTENT_TYPE);
-    if !r.status().is_success() || !mime.starts_with("image/") { return Err(io::Error::other("not a picture")) }
+    // What the engine can tell by looking. It is told of a picture before anyone knows its kind, and takes drawings only at their word.
+    let seen = ["jpeg", "jpg", "png", "gif", "webp", "avif", "bmp"].iter().any(|k| mime.strip_prefix("image/").is_some_and(|m| m.split(';').next() == Some(*k)));
+    if !r.status().is_success() || !seen { return Err(io::Error::other("not a picture")) }
     let head = serde_json::to_vec(&ImageHead { mime: mime.split(';').next().unwrap_or_default().trim().to_owned(), headers: Vec::new() })?;
     Ok((head, r.bytes().await.map_err(io::Error::other)?.to_vec()))
 }
@@ -675,6 +677,22 @@ mod tests {
         let why = |a| match begin(a, Path::new("/nowhere")) { Answer::Full(why) => why, _ => panic!() };
         assert_eq!(why(ask("https://a.com/a.jpg", false)), Kept::NotAllowed);
         assert_eq!(why(ask("https://a.com/cdn-cgi/image/width=2000/a.jpg", true)), Kept::NotAllowed);
+    }
+
+    #[tokio::test]
+    async fn drawings_are_left_to_the_engine() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = server.local_addr().unwrap();
+        tokio::spawn(async move {
+            for kind in ["image/png", "image/svg+xml", "text/html"] {
+                let (mut s, _) = server.accept().await.unwrap();
+                let _ = s.read(&mut [0; 2048]).await;
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: 1\r\nconnection: close\r\n\r\nx").as_bytes()).await;
+            }
+        });
+        let ask = Ask { url: format!("http://{at}/logo"), max: 480, headers: vec![], service: true, private: false, cookies: vec![] };
+        assert_eq!([whole(&ask).await.is_ok(), whole(&ask).await.is_ok(), whole(&ask).await.is_ok()], [true, false, false]);
     }
 
     #[test]

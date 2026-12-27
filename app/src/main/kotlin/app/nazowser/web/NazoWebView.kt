@@ -74,10 +74,11 @@ object Engine {
     private const val CACHE = 256L shl 20
 
     fun start(context: Context) {
+        // Without a working engine the app still opens, as it did before.
         val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
-        val config = WebViewStartUpConfig.Builder(pool).build()
+        val config = WebViewStartUpConfig.Builder { work -> pool.execute { runCatching { work.run() } } }.build()
         runCatching { WebViewCompat.startUpWebView(context, config, object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
-            override fun onResult(result: WebViewStartUpResult?) { pool.shutdown(); ready(context) }
+            override fun onResult(result: WebViewStartUpResult?) { pool.shutdown(); runCatching { ready(context) } }
             override fun onError(error: WebViewStartupException) { pool.shutdown() }
         }) }
     }
