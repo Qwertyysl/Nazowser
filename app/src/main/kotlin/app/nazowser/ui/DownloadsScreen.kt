@@ -41,9 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
@@ -55,7 +53,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,7 +80,6 @@ import app.nazowser.core.Settings
 import app.nazowser.core.tr
 import app.nazowser.download.Download
 import app.nazowser.download.Downloads
-import app.nazowser.download.Offer
 import app.nazowser.download.State
 import java.util.Locale
 
@@ -361,24 +357,4 @@ private fun Segments(d: Download, modifier: Modifier) {
             if (pos in (start + 1)..<end && d.state == State.RUNNING) drawRect(c.tertiary, Offset(pos * per - 2, 0f), Size(4f, size.height))
         }
     }
-}
-
-/** Shown before a download starts. */
-@Composable
-fun OfferDialog(o: Offer, onClose: () -> Unit) {
-    var name by remember { mutableStateOf(o.name) }
-    var connections by remember { mutableFloatStateOf(Settings.now.connections.toFloat()) }
-    AlertDialog(
-        onClose, title = { Text(tr("Download file?", "Muat turun fail?")) },
-        confirmButton = { Button({ Downloads.start(o, name, connections.toInt()); onClose() }, enabled = name.isNotBlank()) { Text(tr("Download", "Muat turun")) } },
-        dismissButton = { TextButton(onClose) { Text(tr("Cancel", "Batal")) } },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(tr("File name", "Nama fail")) })
-                Text(if (o.size > 0) size(o.size) else tr("Size unknown", "Saiz tidak diketahui"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
-                Text(tr("Connections at once: ${connections.toInt()}", "Sambungan serentak: ${connections.toInt()}"), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.labelLarge)
-                Slider(connections, { connections = it }, valueRange = 1f..16f, steps = 14)
-            }
-        },
-    )
 }

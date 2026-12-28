@@ -2,6 +2,11 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.11
+
+- The question before a download is a small card: what the file is, a Booster switch in place of the slider, and a pencil to rename it
+- The card folds up into three dots, which fly to the menu and become its three dots. A tick shows there when the file is done
+
 ## 0.2.10
 
 - Updates go straight to the newest version. The app could offer the one before it, when it had stayed open since that came out. A Refresh button looks again at any time

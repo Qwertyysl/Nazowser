@@ -615,10 +615,55 @@ class ScreensTest {
         assertTrue(kept().all.isEmpty() && kept().never.isEmpty() && !Logins.file.exists() && seal.key == null)
     }
 
+    /** The card before a download: its switch, its pencil, and the ways out of it. */
+    @Test fun downloadOffer() {
+        FakeMedia.install()
+        val files = SlowServer(1_500_000)
+        val offer = Offer("http://127.0.0.1:${files.port}/katalog.zip", "Katalog Disember.zip", "application/zip", 24_600_000, emptyMap(), null)
+        fun ask(o: Offer = offer) { ui.runOnUiThread { Prompts.download.value = o.copy() }; ui.onNodeWithText("Booster").assertExists() }
+        fun gone() { ui.onNodeWithText("Booster").assertDoesNotExist(); assertEquals(null, Prompts.download.value) }
+        fun started(name: String): Int { ui.waitUntil(5_000) { Downloads.list.value.any { it.name == name } }; return Downloads.list.value.first { it.name == name }.connections }
+        val before = Downloads.list.value.size
+        ask()
+        shot("offer")
+        ui.onNodeWithText("Cancel").performClick(); gone()
+        ask(); ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }; gone()
+        // On the card itself is not beside it.
+        ask(); ui.onNodeWithText("24.6", substring = true).performClick(); ui.onNodeWithText("Booster").assertExists()
+        ui.onRoot().performTouchInput { click(Offset(width / 2f, 30f)) }; gone()
+        assertEquals(before, Downloads.list.value.size)
+
+        ask()
+        ui.onNodeWithText("Download").performClick(); gone()
+        assertEquals(16, started("Katalog Disember.zip"))
+        ask()
+        ui.onNodeWithText("Booster").performClick()
+        ui.onNodeWithContentDescription("Rename").performClick()
+        ui.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("Katalog baru.zip")
+        shot("offer-rename")
+        ui.onNodeWithText("Download").performClick(); gone()
+        assertEquals(1, started("Katalog baru.zip"))
+        ask(offer.copy(name = "Senarai harga runcit dan borong seluruh cawangan bagi bulan Disember 2026 (dikemas kini).xlsx", size = 0))
+        shot("offer-long")
+        ui.onNodeWithText("Cancel").performClick()
+
+        // Nothing to switch with one connection.
+        app.nazowser.core.Settings.update { copy(connections = 1) }
+        ui.runOnUiThread { Prompts.download.value = offer.copy(name = "satu.zip") }
+        ui.onNodeWithText("satu.zip").assertExists(); ui.onNodeWithText("Booster").assertDoesNotExist()
+        ui.onNodeWithText("Download").performClick()
+        assertEquals(1, started("satu.zip"))
+        app.nazowser.core.Settings.update { copy(connections = 16) }
+        Downloads.removeLater(Downloads.list.value.map { it.id }.toSet(), files = true)
+    }
+
     @Test fun downloadNotice() {
+        ui.runOnUiThread { Prompts.download.value = Offer("https://a.example/x", "Laporan stok Disember.pdf", "application/pdf", 24_600_000, emptyMap(), null) }
+        ui.onNodeWithText("Booster").assertExists()
         ui.mainClock.autoAdvance = false
-        ui.runOnUiThread { Prompts.notice.value = Prompts.Notice("Laporan stok Disember.pdf") }
-        for (i in 1..4) { ui.mainClock.advanceTimeBy(200); File(System.getProperty("nazo.shots")!!, "fly-$i.png").outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        // As if it had been started, without the download itself.
+        ui.runOnUiThread { app.nazowser.ui.thrown = androidx.compose.ui.geometry.Rect(40f, 600f, 760f, 1080f); Prompts.download.value = null; Prompts.notice.value = Prompts.Notice("Laporan stok Disember.pdf") }
+        for (i in 1..12) { ui.mainClock.advanceTimeBy(100); File(System.getProperty("nazo.shots")!!, "fly-$i.png").outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) } }
         ui.mainClock.autoAdvance = true
         ui.onNodeWithText("View").performClick()
         ui.onNodeWithText("Downloads").assertExists()

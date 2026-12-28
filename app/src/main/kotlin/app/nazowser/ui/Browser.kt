@@ -246,7 +246,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
 var typing = false; private set
 
 @Composable
-private fun Typing() = DisposableEffect(Unit) { typing = true; onDispose { typing = false } }
+fun Typing() = DisposableEffect(Unit) { typing = true; onDispose { typing = false } }
 
 /** A tab's page, or what there is to say about it. */
 @Composable
@@ -628,7 +628,7 @@ private fun Questions() {
     val dialog by Prompts.dialog.collectAsState()
     dialog?.let { PageDialog(it) }
     login?.let { l -> LoginDialog(l.host) { Prompts.login.value = null; l.answer(it) } }
-    offer?.let { OfferDialog(it) { Prompts.download.value = null } }
+    offer?.let { OfferCard(it) { Prompts.download.value = null } }
     link?.let { l ->
         val close = { Prompts.link.value = null }
         Sheet(close) {
