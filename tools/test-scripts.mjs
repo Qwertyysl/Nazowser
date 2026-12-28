@@ -329,7 +329,7 @@ const value = (p, name) => p.evaluate(n => document.querySelector(`[name="${n}"]
 Object.assign(checks, {
     async 'the number of a receiving record gets the number pad on scanner pages'() {
         const mode = async (body, path) => pad((await desk(true, body, true, undefined, false, path)).p, 'cari');
-        assert.equal(await mode(search('GRR No'), 'pda/goods_receiving_note.php?a=show_grr_list'), 'numeric', 'by what stands before it');
+        assert.equal(await mode(search('GRR No'), 'pda/y.php?a=cari'), 'numeric', 'by what stands before it');
         assert.equal(await mode(search('', 'name=cari id=find_grr_no'), 'pda/x.php'), 'numeric', 'by its own name');
         assert.equal(await mode(search(''), 'pda/x.php?a=show_grr_list'), 'numeric', 'the only field there');
         assert.equal(await mode(search('Item code'), 'pda/x.php?a=show_grr_list'), null, 'another field');
