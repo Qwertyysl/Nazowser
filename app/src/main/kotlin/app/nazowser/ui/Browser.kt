@@ -6,6 +6,21 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -168,6 +183,8 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
     // Settings start over once they are left for the page.
     LaunchedEffect(Unit) { SettingsPart.open = null }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var behind by remember { mutableStateOf<ImageBitmap?>(null) }
+    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     val leave = LocalContext.current as android.app.Activity
@@ -186,7 +203,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
     val bar = @Composable {
         Painted(tint) { Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
         if (finding) FindBar(tab) { finding = false; tab.view?.clearMatches() }
-        else AddressBar(tab, p, onEdit = { editing = true }, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onTabs = { go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
+        else AddressBar(tab, p, onEdit = { scope.launch { behind = null; val seen = glance(leave.window); editing = true; behind = seen?.let { blurred(it) } } }, onStats = { data -> StatsPart.data = data; go(Screen.STATS) }, onTabs = { go(Screen.TABS) }, onMenu = { menu = true }, onBookmarks = { go(Screen.BOOKMARKS) })
         } }
     }
     val strip = @Composable { Painted(tint) { Strip() } }
@@ -213,7 +230,7 @@ private fun Page(p: Prefs, go: (Screen) -> Unit) {
             }
             Column(Modifier.ridesKeyboard()) { TwiceList(top) }
         }
-        if (editing) Edit(tab, p, tint) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
+        if (editing) Edit(tab, p, behind) { input -> editing = false; if (input != null) tab.load(toUrl(input)) }
         top.fullscreen?.let { v ->
             AndroidView({ c -> FrameLayout(c).apply { setBackgroundColor(android.graphics.Color.BLACK); (v.parent as? ViewGroup)?.removeView(v); addView(v) } }, Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
         }
@@ -356,6 +373,9 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onStats: (Boolean
 
 private val barText = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
 
+/** The address stands a little above the middle: what is suggested comes below it. */
+private const val ABOVE = .8f
+
 private val lineEnd = Regex("[\\r\\n]+")
 private fun oneLine(v: TextFieldValue): TextFieldValue {
     if ('\n' !in v.text && '\r' !in v.text) return v
@@ -365,7 +385,7 @@ private fun oneLine(v: TextFieldValue): TextFieldValue {
 }
 
 @Composable
-private fun Edit(tab: Tab, p: Prefs, tint: Color?, done: (String?) -> Unit) {
+private fun Edit(tab: Tab, p: Prefs, behind: ImageBitmap?, done: (String?) -> Unit) {
     val start = if (tab.home) "" else tab.url
     var text by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
     var found by remember { mutableStateOf<List<Page>>(emptyList()) }
@@ -381,35 +401,52 @@ private fun Edit(tab: Tab, p: Prefs, tint: Color?, done: (String?) -> Unit) {
             Near.to(found.firstOrNull()?.url)
         }
     }
-    Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize()) { Edges(tint) }
-        Column(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard)).then(if (p.barAtBottom) Modifier.ridesKeyboard() else Modifier), verticalArrangement = if (p.barAtBottom) Arrangement.Bottom else Arrangement.Top) {
-            val field = @Composable {
+    val c = MaterialTheme.colorScheme
+    val grown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { grown.animateTo(1f, tween(180)) }
+    if (behind != null) {
+        val seen = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { seen.animateTo(1f, tween(180)) }
+        Image(behind, null, Modifier.fillMaxSize().graphicsLayer { alpha = seen.value }, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Medium)
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = grown.value }.background(c.scrim.copy(alpha = .4f)).pointerInput(Unit) { detectTapGestures { done(null) } })
+
+    val go = { if (text.text.isNotBlank()) done(text.text) }
+    val density = LocalDensity.current
+    val now = WindowInsets.navigationBars.union(WindowInsets.ime)
+    val then = WindowInsets.navigationBars.union(WindowInsets.keyboard)
+    Column(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard)).padding(16.dp, 8.dp)
+            // In the middle of what the keyboard leaves, and on its way there together with it.
+            .graphicsLayer { alpha = grown.value; translationY = (then.getBottom(density) - now.getBottom(density)) * ABOVE / (ABOVE + 1) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(ABOVE))
+        Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth().graphicsLayer { scaleX = .94f + .06f * grown.value; scaleY = scaleX }, RoundedCornerShape(28.dp), c.surfaceContainerHigh, shadowElevation = 12.dp) {
+            Column(Modifier.padding(16.dp, 16.dp, 16.dp, 10.dp)) {
                 TextField(
                     // Several lines: any part of a long address can be tapped, with nothing to slide.
                     text, { new ->
                         // Enter, also a scanner's or a real keyboard's, goes there. Line ends in what is pasted are left out.
                         val enter = new.text.length == text.text.length - text.selection.length + 1 && new.text.getOrNull(new.selection.start - 1) == '\n'
-                        if (enter) { if (text.text.isNotBlank()) done(text.text) } else text = oneLine(new)
-                    }, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp, 8.dp).focusRequester(focus), shape = RoundedCornerShape(28.dp), maxLines = 5,
-                    placeholder = { Text(tr("Search or enter address", "Cari atau taip alamat")) }, leadingIcon = { Action(Icons.Back, tr("Cancel", "Batal")) { done(null) } },
+                        if (enter) go() else text = oneLine(new)
+                    }, Modifier.weight(1f, fill = false).fillMaxWidth().focusRequester(focus), shape = RoundedCornerShape(18.dp), maxLines = 5, textStyle = barText,
+                    placeholder = { Text(tr("Search or enter address", "Cari atau taip alamat"), style = barText) },
                     trailingIcon = { if (text.text.isNotEmpty()) Action(Icons.Close, tr("Clear", "Kosongkan")) { text = TextFieldValue() } },
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { if (text.text.isNotBlank()) done(text.text) }),
+                    keyboardActions = KeyboardActions(onGo = { go() }),
                     colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 )
-            }
-            if (!p.barAtBottom) Painted(tint, field)
-            LazyColumn(Modifier.weight(1f, fill = false), reverseLayout = p.barAtBottom) {
-                if (text.text.isNotBlank() && text.text != start) item {
-                    Row(Modifier.fillMaxWidth().clickable { done(text.text) }.padding(20.dp, 14.dp)) {
-                        Icon(if (asAddress(text.text) != null) Icons.Forward else Icons.Search, null, Modifier.padding(end = 14.dp))
-                        Text(if (asAddress(text.text) != null) text.text else tr("Search ${p.search.label} for \"${text.text}\"", "Cari \"${text.text}\" di ${p.search.label}"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton({ done(null) }) { Text(tr("Cancel", "Batal")) }
+                    Button(go, enabled = text.text.isNotBlank()) { Text(if (text.text.isBlank() || asAddress(text.text) != null) tr("Go", "Pergi") else tr("Search", "Cari")) }
                 }
-                items(found, key = { it.url }) { PageRow(it, null, onOpen = done) }
             }
-            if (p.barAtBottom) Painted(tint, field)
+        }
+        Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth().padding(top = 8.dp)) {
+            if (found.isNotEmpty()) Surface(shape = RoundedCornerShape(20.dp), color = c.surfaceContainerHigh, shadowElevation = 6.dp) {
+                LazyColumn { items(found, key = { it.url }) { PageRow(it, null, onOpen = done) } }
+            }
         }
     }
 }

@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.width
@@ -120,57 +122,86 @@ class ScreensTest {
         shot("home")
     }
 
-    /** Any part of a long address can be tapped at once, and Enter still goes there. */
+    /** The address opens in the middle of the screen: any part of a long one can be tapped at once. */
     @Test fun longAddress() {
         app.nazowser.web.bare = true
+        val field = ui.onNode(androidx.compose.ui.test.hasSetTextAction())
+        fun <T> on(key: androidx.compose.ui.semantics.SemanticsPropertyKey<T>) = field.fetchSemanticsNode().config[key]
+        fun text() = on(SemanticsProperties.EditableText).text
+        fun chosen() = on(SemanticsProperties.TextSelectionRange)
+        fun layout() = ArrayList<androidx.compose.ui.text.TextLayoutResult>().also { l -> ui.runOnUiThread { on(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult).action!!(l) } }.single()
+        fun open(shown: String) { ui.onNodeWithText(shown, substring = true).performClick(); ui.waitUntil(5000) { ui.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }; Thread.sleep(300); ui.waitForIdle() }
+
+        // From the home page: words are searched for, and a touch beside the window closes it.
+        open("Search or enter address")
+        shot("address-home")
+        ui.onNodeWithText("Go").assertIsNotEnabled()
+        field.performTextInput("beras\nwangi")
+        assertEquals("beras wangi", text())
+        ui.onNodeWithText("Search").assertExists()
+        shot("address-words")
+        // What was open before is offered below.
+        repeat(8) { app.nazowser.core.Db.visit("https://beras$it.example/", "Beras nombor $it") }
+        field.performTextReplacement("beras")
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Beras nombor", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        shot("address-offers")
+        ui.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(centerX, top + 200)) }
+        ui.waitForIdle()
+        field.assertDoesNotExist()
+
         val long = "https://gudang.example/stok/laporan.html?cawangan=kuala-lumpur&dari=2026-12-01&hingga=2026-12-28&jenis=penerimaan-barang&susun=tarikh&muka=17"
         val tab = Tabs.current
         ui.runOnUiThread { tab.home = false; tab.url = long; tab.painted = true; tab.view = app.nazowser.web.NazoWebView(android.content.MutableContextWrapper(ui.activity), tab) }
-        val field = ui.onNode(androidx.compose.ui.test.hasSetTextAction())
-        fun text() = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
-        fun chosen() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
-        fun layout() = ArrayList<androidx.compose.ui.text.TextLayoutResult>().also { l -> ui.runOnUiThread { field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(l) } }.single()
-        fun edit() { ui.onNodeWithText("gudang.example", substring = true).performClick(); ui.waitForIdle() }
-
-        edit()
+        open("gudang.example")
         shot("address-long")
         assertEquals(androidx.compose.ui.text.TextRange(0, long.length), chosen())
         // The last digit of what is at the very end.
-        val last = layout().getBoundingBox(long.length - 1)
-        val at = field.fetchSemanticsNode().let { n -> layout().size.let { t -> androidx.compose.ui.geometry.Offset((n.size.width - t.width) / 2f + last.right - 1, (n.size.height - t.height) / 2f + last.center.y) } }
+        val at = layout().let { l -> val last = l.getBoundingBox(long.length - 1); androidx.compose.ui.geometry.Offset(16 * ui.density.density + last.right - 1, (field.fetchSemanticsNode().size.height - l.size.height) / 2f + last.center.y) }
         field.performTouchInput { click(at) }
         ui.waitForIdle()
         assertEquals(androidx.compose.ui.text.TextRange(long.length), chosen())
         field.performTextInput("8")
         assertEquals(long + "8", text())
-        shot("address-long-changed")
+        ui.onNodeWithText("Go").performClick()
+        ui.waitForIdle()
+        field.assertDoesNotExist()
+        assertEquals(long + "8", tab.url)
 
         // Line ends in what is pasted go; the one that is typed means "go there".
+        ui.runOnUiThread { tab.url = long; tab.painted = true }
+        open("gudang.example")
+        field.performTouchInput { click(at) }
         field.performTextInput("\nx=1\r\ny")
-        assertEquals(long + "8x=1y", text())
+        assertEquals(long + "x=1y", text())
         field.performTextInput("\n")
         ui.waitForIdle()
         field.assertDoesNotExist()
-        assertEquals(long + "8x=1y", tab.url)
+        assertEquals(long + "x=1y", tab.url)
 
-        // Longer than fits, with the bar below: one slide up inside the field shows the end. Pasted words stay apart.
-        Settings.update { copy(barAtBottom = true) }
+        // Longer than fits: one slide up inside the field shows the end.
         ui.runOnUiThread { tab.url = long + "&nota=" + "abc-123-".repeat(30) + "hujung"; tab.painted = true }
-        ui.waitForIdle()
-        edit()
-        shot("address-very-long-below")
+        open("gudang.example")
         field.performTouchInput { swipe(androidx.compose.ui.geometry.Offset(centerX, bottom - 40), androidx.compose.ui.geometry.Offset(centerX, top - 300), 300) }
         ui.waitForIdle()
         shot("address-very-long-end")
         field.performTouchInput { click(androidx.compose.ui.geometry.Offset(right - 130, bottom - 40)) }
         ui.waitForIdle()
         assertEquals(text().length, chosen().end)
-        ui.runOnUiThread { field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.SetSelection].action!!(0, text().length, false) }
-        field.performTextInput("beras\nwangi")
-        assertEquals("beras wangi", text())
-        shot("address-short-below")
-        Settings.update { copy(barAtBottom = false) }
+        ui.onNodeWithText("Cancel").performClick()
+        ui.waitForIdle()
+        field.assertDoesNotExist()
         ui.runOnUiThread { Tabs.closeAll() }
+    }
+
+    /** A phone on its side with the keyboard up leaves little: the button must still be there. */
+    @Config(qualifiers = "w740dp-h200dp-land-xhdpi")
+    @Test fun addressLow() {
+        ui.onNodeWithText("Search or enter address").performClick()
+        val field = ui.onNode(androidx.compose.ui.test.hasSetTextAction())
+        ui.waitUntil(5000) { ui.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        field.performTextInput("https://gudang.example/" + "stok-".repeat(120))
+        shot("address-low")
+        ui.onNodeWithText("Go").assertIsDisplayed()
     }
 
     @Test fun updates() {

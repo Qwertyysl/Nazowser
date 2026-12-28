@@ -4,7 +4,7 @@ The first heading is the version of the app. Every APK gets a new one.
 
 ## 0.2.9
 
-- Editing a long address: it is shown over up to five lines, so a tap goes straight to the part you want to change. A longer one slides up and down
+- The address opens in a window in the middle of the screen, with the page blurred behind it. A long one is shown over several lines, so a tap goes straight to the part you want to change, then Go
 
 ## 0.2.8
 
