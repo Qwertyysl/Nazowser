@@ -377,7 +377,7 @@ private val barText = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, letterSpac
 private const val ABOVE = .8f
 
 private val lineEnd = Regex("[\\r\\n]+")
-private fun oneLine(v: TextFieldValue): TextFieldValue {
+fun oneLine(v: TextFieldValue): TextFieldValue {
     if ('\n' !in v.text && '\r' !in v.text) return v
     // An address that was broken over lines is put together again; words stay apart.
     val between = if (asAddress(v.text.replace(lineEnd, "")) != null) "" else " "

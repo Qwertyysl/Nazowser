@@ -634,7 +634,12 @@ class ScreensTest {
         assertEquals(before, Downloads.list.value.size)
 
         ask()
-        ui.onNodeWithText("Download").performClick(); gone()
+        fun frame(name: String, after: Long) { ui.mainClock.advanceTimeBy(after); File(System.getProperty("nazo.shots")!!, "$name.png").outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithText("Download").performClick()
+        frame("offer-folds", 150)
+        ui.mainClock.autoAdvance = true
+        gone()
         assertEquals(16, started("Katalog Disember.zip"))
         ask()
         ui.onNodeWithText("Booster").performClick()
@@ -645,6 +650,11 @@ class ScreensTest {
         assertEquals(1, started("Katalog baru.zip"))
         ask(offer.copy(name = "Senarai harga runcit dan borong seluruh cawangan bagi bulan Disember 2026 (dikemas kini).xlsx", size = 0))
         shot("offer-long")
+        ui.onNodeWithContentDescription("Rename").performClick()
+        shot("offer-long-rename")
+        ui.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("harga")
+        ui.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("\n")
+        ui.onNodeWithText("harga.xlsx").assertExists(); ui.onNodeWithContentDescription("Rename").assertExists()
         ui.onNodeWithText("Cancel").performClick()
 
         // Nothing to switch with one connection.
@@ -654,7 +664,12 @@ class ScreensTest {
         ui.onNodeWithText("Download").performClick()
         assertEquals(1, started("satu.zip"))
         app.nazowser.core.Settings.update { copy(connections = 16) }
+        // Nothing is left for the next test, which counts from one again: the second call does the first at once.
         Downloads.removeLater(Downloads.list.value.map { it.id }.toSet(), files = true)
+        Downloads.removeLater(emptySet(), files = false)
+        Downloads.undoRemove()
+        ui.waitUntil(10_000) { Downloads.list.value.isEmpty() }
+        ui.runOnUiThread { Prompts.notice.value = null }
     }
 
     @Test fun downloadNotice() {
@@ -668,6 +683,7 @@ class ScreensTest {
         ui.onNodeWithText("View").performClick()
         ui.onNodeWithText("Downloads").assertExists()
         ui.onNodeWithContentDescription("Back").performClick()
+        ui.waitForIdle()
 
         // Done: stays, says how long it took, and offers to open what an app can open.
         val apps = org.robolectric.Shadows.shadowOf(App.it.packageManager)
@@ -675,7 +691,11 @@ class ScreensTest {
         apps.addActivityIfNotPresent(viewer)
         apps.addIntentFilterForActivity(viewer, android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply { addCategory("android.intent.category.DEFAULT"); addDataScheme("content"); addDataType("application/vnd.android.package-archive") })
         fun done(name: String, took: Long) = Prompts.Notice(name, app.nazowser.download.Download(900, "https://a.example/$name", name, "application/octet-stream", "content://media/external/downloads/900", "{}", 16, 6_657_852, 6_657_852, 0, 0, State.DONE, null, 0, took))
+        ui.mainClock.autoAdvance = false
         ui.runOnUiThread { Prompts.notice.value = done("nazowser-arm64.apk", 23_200) }
+        ui.mainClock.advanceTimeBy(400)
+        File(System.getProperty("nazo.shots")!!, "tick.png").outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        ui.mainClock.autoAdvance = true
         ui.onNodeWithText("Finished in 23 seconds", substring = true).assertExists()
         shot("download-finished")
         ui.onNodeWithText("Open").performClick()

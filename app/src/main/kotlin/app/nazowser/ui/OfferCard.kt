@@ -142,7 +142,9 @@ private fun NameField(name: TextFieldValue, onChange: (TextFieldValue) -> Unit, 
     Typing()
     LaunchedEffect(Unit) { focus.requestFocus() }
     OutlinedTextField(
-        name, onChange, Modifier.fillMaxWidth().focusRequester(focus), label = { Text(tr("File name", "Nama fail")) }, singleLine = true, shape = RoundedCornerShape(14.dp),
+        // Over more than one line, so that the end of a long name can be tapped too.
+        name, { new -> if (new.text.length == name.text.length - name.selection.length + 1 && new.text.getOrNull(new.selection.start - 1) == '\n') { if (name.text.isNotBlank()) onDone() } else onChange(oneLine(new)) },
+        Modifier.fillMaxWidth().focusRequester(focus), label = { Text(tr("File name", "Nama fail")) }, maxLines = 4, shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (name.text.isNotBlank()) onDone() }),
     )
 }
