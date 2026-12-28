@@ -234,7 +234,7 @@ const work = `<!doctype html><meta charset=utf-8><title>Kerja</title><script>
 <input name="qty[1][20]" onchange="mi(this)"><input name="qty[1][21]" onchange="mi(this)"><input name=kos onchange="mf(this,2)">
 <input name=unit_price><input name=price_type><input name=grn_barcode autocapitalize=on><input name=remark><input name=u placeholder=Username>
 <input name=own inputmode=tel><input type=hidden name=a value=1><button name=cara value=csv>Eksport</button></form><iframe srcdoc="<p>resit</p>"></iframe>`;
-const desk = async (keyboard = true, body = work, usual = true, phone = { hasTouch: true, viewport: { width: 400, height: 700 } }, logins = false) => {
+const desk = async (keyboard = true, body = work, usual = true, phone = { hasTouch: true, viewport: { width: 400, height: 700 } }, logins = false, path = '') => {
     const p = await (await browser.newContext(phone)).newPage();
     const posts = [];
     p.on('pageerror', e => { throw e; });
@@ -248,7 +248,7 @@ const desk = async (keyboard = true, body = work, usual = true, phone = { hasTou
     await p.addInitScript(`globalThis.sent = []; globalThis.port = { postMessage: m => sent.push(JSON.parse(m)) }; globalThis.nazo = port;
         globalThis.keys = { sent: [], postMessage: m => keys.sent.push(JSON.parse(m)) }; globalThis.nazoKeys = keys;`);
     for (const n of [ 'page', 'content', 'keyboard' ]) await p.addInitScript({ content: js(n).replace('/*CONFIG*/{}', JSON.stringify({ keyboard, usual, logins })) });
-    await p.goto('https://kerja.example/');
+    await p.goto('https://kerja.example/' + path);
     return { p, posts };
 };
 const pad = (p, name) => p.evaluate(n => { const e = document.querySelector(`[name="${n}"]`); e.blur(); e.focus(); return e.getAttribute('inputmode'); }, name);
@@ -315,6 +315,83 @@ Object.assign(checks, {
         // Forms sent by script fire no event of their own.
         await p.evaluate(() => { sent.length = 0; f.submit(); });
         await p.waitForFunction(() => sent.some(m => m.t === 'form'));
+    },
+});
+
+// The pages for hand-held scanners: names of fields stand in a column of their own.
+const search = (label, attrs = 'name=cari') => `<!doctype html><meta charset=utf-8><h4>Cari</h4><form onsubmit="return false"><input type=hidden name=a value=1>
+<div class=row><div class=col><b>${label}</b></div><div class=col><input ${attrs}></div><div class=col><button>Enter</button></div></div></form>`;
+const scanner = `<!doctype html><meta charset=utf-8><script>heard = []; const hear = (e, k) => heard.push(k + ':' + e.value);</script><form onsubmit="return false">
+<input name=kod oninput="hear(this, 'i')" onchange="hear(this, 'c')" onkeydown="if (event.key === 'Enter') hear(this, 'e')"><input name=lain><input name=had maxlength=4>
+<input name=sedia value="asal kecil"><input name=padam oninput="if (this.value.length === 3) { hear(this, 'p'); this.value = ''; }"><textarea name=sebab></textarea><input type=email name=mel></form>
+<form><input name=u placeholder=Username><input type=password name=p></form>`;
+const value = (p, name) => p.evaluate(n => document.querySelector(`[name="${n}"]`).value, name);
+Object.assign(checks, {
+    async 'the number of a receiving record gets the number pad on scanner pages'() {
+        const mode = async (body, path) => pad((await desk(true, body, true, undefined, false, path)).p, 'cari');
+        assert.equal(await mode(search('GRR No'), 'pda/goods_receiving_note.php?a=show_grr_list'), 'numeric', 'by what stands before it');
+        assert.equal(await mode(search('', 'name=cari id=find_grr_no'), 'pda/x.php'), 'numeric', 'by its own name');
+        assert.equal(await mode(search(''), 'pda/x.php?a=show_grr_list'), 'numeric', 'the only field there');
+        assert.equal(await mode(search('Item code'), 'pda/x.php?a=show_grr_list'), null, 'another field');
+        assert.equal(await mode(search('DO No'), 'pda/x.php'), null, 'numbers with letters');
+        assert.equal(await mode(search('GRR No'), 'x.php'), null, 'not a scanner page');
+        // The way back to letters is there too.
+        const { p } = await desk(true, search('GRR No'), true, undefined, false, 'pda/x.php');
+        await pad(p, 'cari'); await tapSwitch(p);
+        assert.equal(await p.evaluate(() => document.activeElement.getAttribute('inputmode')), null);
+    },
+    async 'scanner pages get capitals, and nothing else does'() {
+        const { p } = await desk(true, scanner, true, undefined, false, 'pda/x.php');
+        await p.focus('[name=kod]');
+        assert.equal(await p.evaluate(() => document.activeElement.getAttribute('autocapitalize')), 'characters');
+        await p.keyboard.type('aBc-1é9 x'); await p.keyboard.press('Enter');
+        assert.equal(await value(p, 'kod'), 'ABC-1É9 X');
+        // In the middle, where the caret stays.
+        await p.evaluate(() => document.activeElement.setSelectionRange(2, 2));
+        await p.keyboard.type('zy');
+        assert.equal(await value(p, 'kod'), 'ABZYC-1É9 X');
+        await p.focus('[name=lain]');
+        const heard = await p.evaluate(() => heard);
+        assert.ok(heard.every(h => h === h.toUpperCase().replace(/^./, c => c.toLowerCase())), 'the page saw small letters: ' + heard);
+        assert.equal(heard.filter(h => h[0] === 'i').length, 11, 'told once for each letter');
+        assert.ok(heard.includes('e:ABC-1É9 X'));
+        assert.equal(heard.at(-1), 'c:ABZYC-1É9 X', 'the change is not lost');
+        await p.focus('[name=had]'); await p.keyboard.type('abcdef'); assert.equal(await value(p, 'had'), 'ABCD');
+        await p.focus('[name=padam]'); await p.keyboard.type('abcd'); assert.equal(await value(p, 'padam'), 'D', 'a page that empties the field');
+        await p.focus('[name=sebab]'); await p.keyboard.type('rosak'); await p.keyboard.press('Enter'); await p.keyboard.type('basah'); assert.equal(await value(p, 'sebab'), 'ROSAK\nBASAH');
+        // Not touched, not changed.
+        await p.focus('[name=sedia]'); await p.keyboard.press('Enter'); await p.focus('[name=mel]'); assert.equal(await value(p, 'sedia'), 'asal kecil');
+        await p.keyboard.type('a@b.my'); assert.equal(await value(p, 'mel'), 'a@b.my');
+        await p.focus('[name=u]'); await p.keyboard.type('ali'); assert.equal(await value(p, 'u'), 'ali');
+        await p.focus('[name=p]'); await p.keyboard.type('raHsia'); assert.equal(await value(p, 'p'), 'raHsia');
+        await p.evaluate(() => { document.querySelector('[name=p]').type = 'text'; }); await p.keyboard.type('x'); assert.equal(await value(p, 'p'), 'raHsiax', 'a password that is shown');
+        // Without the number pad, and elsewhere.
+        const off = await desk(false, scanner, false, undefined, false, 'pda/x.php');
+        await off.p.focus('[name=lain]'); await off.p.keyboard.type('ab'); assert.equal(await value(off.p, 'lain'), 'AB');
+        const other = await desk(true, scanner, true, undefined, false, 'papdaya/x.php');
+        await other.p.focus('[name=lain]'); await other.p.keyboard.type('ab'); assert.equal(await value(other.p, 'lain'), 'ab');
+    },
+    async 'capitals wait until the keyboard is done with a word'() {
+        const { p } = await desk(true, scanner, true, undefined, false, 'pda/x.php');
+        const c = await p.context().newCDPSession(p);
+        await p.focus('[name=kod]');
+        for (const t of [ 'b', 'be', 'ber', 'bera' ]) await c.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length });
+        assert.equal(await value(p, 'kod'), 'bera', 'not while it is being typed');
+        await c.send('Input.insertText', { text: 'beras' });
+        assert.equal(await value(p, 'kod'), 'BERAS');
+        await p.keyboard.type(' x');
+        await c.send('Input.imeSetComposition', { text: 'wangi', selectionStart: 5, selectionEnd: 5 });
+        await p.focus('[name=lain]');
+        assert.equal(await value(p, 'kod'), 'BERAS XWANGI');
+        assert.equal(await p.evaluate(() => heard.at(-1)), 'c:BERAS XWANGI');
+    },
+    async 'what the app puts in on scanner pages is in capitals'() {
+        const { p } = await desk(true, scanner, true, undefined, false, 'pda/x.php');
+        await p.focus('[name=lain]');
+        await p.evaluate(() => { const { id } = keys.sent.findLast(m => m.t === 'at'); for (const m of [ { t: 'known', id }, { t: 'fill', id, text: 'tiada' } ]) keys.onmessage({ data: JSON.stringify(m) }); });
+        assert.equal(await value(p, 'lain'), 'TIADA');
+        await p.evaluate(() => { const e = document.activeElement; e.select(); document.execCommand('insertText', false, 'ab1'); });
+        assert.equal(await value(p, 'lain'), 'AB1');
     },
 });
 

@@ -2,6 +2,8 @@
 // most business systems, and keeps what a scanner types as it was scanned.
 // A small button by the keyboard switches between the pad and the letters;
 // the choice is kept for that field.
+// On the pages a business system has for hand-held scanners (`/pda/`) all that is
+// typed becomes capitals, but not what one signs in with.
 // Also tells the app what the user types again and again in a field, and puts
 // in what they pick. The app keeps it and shows it; the page never gets a list.
 (() => {
@@ -21,6 +23,31 @@
     const personal = [ 'user', 'username', 'login', 'email', 'search', 'cari', 'address', 'alamat', 'q', 'query', 'url' ];
     const some = (set, list) => list.some(w => set.has(w));
 
+    const handheld = () => /(?:^|\/)pda(?:\/|$)/i.test(location.pathname);
+    // The number of a receiving record, digits only.
+    const record = /(?:^|[^a-z])grr(?:[\s_.-]*(?:no|num|number|id))?(?![a-z])/i;
+    /** What stands right before `e`, where such pages have its name: the cell or column to the left. */
+    const before = e => {
+        for (let n = e, up = 0; n && up < 4; n = n.parentElement, up++) for (let b = n.previousSibling; b; b = b.previousSibling) {
+            if (b.nodeType !== 1 && b.nodeType !== 3 || /^(?:SCRIPT|STYLE)$/.test(b.nodeName)) continue;
+            // That belongs to another field.
+            if (b.nodeType === 1 && (b.matches('input:not([type=hidden]),select,textarea') || b.querySelector('input:not([type=hidden]),select,textarea'))) return '';
+            const text = b.textContent.trim();
+            // The title of the page may say it, but is no name of a field.
+            if (/^H[1-6]$/.test(b.nodeName) && !record.test(text)) return '';
+            if (text) return text.length < 40 ? text : '';
+        }
+        return '';
+    };
+    const recordField = (e, hint, code) => {
+        if (!handheld()) return false;
+        if (record.test(hint)) return true;
+        const text = before(e);
+        if (text) return record.test(text);
+        // The only field of the page that looks for one.
+        return !code && /[?&]a=[^&]*grr/i.test(location.search) && [ ...document.querySelectorAll('input:not([type]),input[type=text]') ].filter(i => i.getClientRects().length).length === 1;
+    };
+
     const store = 'nazowser-keyboard';
     // Kept, as the first look at the store may wait for the disk.
     let kept = null;
@@ -38,16 +65,17 @@
         const label = [ ...(e.labels ?? []) ].map(l => l.textContent.trim()).filter(t => t.length < 40).join(' ');
         const named = words(hint), all = words(hint + ' ' + label);
         const handlers = [ 'onchange', 'onblur', 'onkeyup', 'onkeydown', 'onkeypress', 'oninput' ].map(n => e.getAttribute(n) ?? '').join(' ');
-        const code = some(all, codes);
+        const code = some(all, codes), number = recordField(e, hint + ' ' + label, code);
         let mode = 'text';
         if (/\p{L}/u.test(e.value) || some(named, [ 'date', 'tarikh' ])) mode = 'text';
+        else if (number) mode = 'numeric';
         else if (decimals.test(handlers)) mode = 'decimal';
         else if (integers.test(handlers) || digits.test(e.pattern)) mode = 'numeric';
         else if (some(all, amounts) && !some(all, others)) mode = 'decimal';
         const saved = keyOf(e) ? chosen()[keyOf(e)] : null;
         if (saved) mode = saved === 'text' ? 'text' : mode === 'text' ? 'decimal' : mode;
         const work = mode !== 'text' || code || !!saved || !!handlers.trim();
-        return { mode, code, offer: work && !some(all, personal) };
+        return { mode, code, offer: work && (number || !some(all, personal)) };
     };
     const set = (e, mode) => {
         ours.add(e);
@@ -160,6 +188,52 @@
         if (account.test(text) || /\busername\b/.test(e.getAttribute('autocomplete') ?? '') || beside(e)) return false;
         return !secret.test(text) && !some(words(text), secrets);
     };
+
+    // ---- Capitals on the pages for hand-held scanners --------------------
+
+    // Letter by letter, so that none becomes two and the caret stays where it was.
+    const upper = s => [ ...s ].map(c => { const u = c.toUpperCase(); return u.length === c.length ? u : c; }).join('');
+    const capital = e => {
+        if (!handheld() || e.readOnly || e.disabled) return false;
+        if (e instanceof HTMLInputElement ? !/^(?:text|search)$/.test(e.type) || hidden.has(e) || beside(e) : !(e instanceof HTMLTextAreaElement)) return false;
+        const text = (e.getAttribute('autocomplete') ?? '') + ' ' + hints(e);
+        return !account.test(text) && !secret.test(text) && !/\busername\b|captcha/i.test(text) && (getComputedStyle(e).webkitTextSecurity || 'none') === 'none';
+    };
+    /** Whether the page was told of the capitals, and need not be told of what was typed. */
+    const raise = e => {
+        const value = e.value, up = upper(value);
+        if (up === value || !capital(e)) return false;
+        const from = e.selectionStart, to = e.selectionEnd;
+        let told = false;
+        if (document.activeElement === e) {
+            e.select();
+            // As typing does: else the page would not hear of a change when the field is left.
+            told = document.execCommand('insertText', false, up);
+        }
+        if (!told) Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value').set.call(e, up);
+        // The page may have made something else of it, or emptied the field.
+        if (e.value === up) e.setSelectionRange(from, to);
+        return told;
+    };
+    // The keyboard comes with capitals, so that hardly anything is left to change.
+    const ask = e => { if (/^(?:INPUT|TEXTAREA)$/.test(e.target?.tagName) && capital(e.target)) e.target.setAttribute('autocapitalize', 'characters'); };
+    window.addEventListener('pointerdown', ask, true);
+    window.addEventListener('focusin', ask, true);
+    const edited = new WeakSet();
+    window.addEventListener('input', e => {
+        const f = e.target;
+        if (!e.isTrusted || !(f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement)) return;
+        edited.add(f);
+        // A word the keyboard is still at must be left alone, or its letters come twice.
+        if (!e.isComposing && raise(f)) e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('compositionend', e => { if (edited.has(e.target)) raise(e.target); }, true);
+    // Whatever slipped through, before the page reads it.
+    window.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && edited.has(e.target)) raise(e.target); }, true);
+    window.addEventListener('change', e => { if (edited.has(e.target)) raise(e.target); }, true);
+
+    // ----------------------------------------------------------------------
+
     const named = e => (e.name || labels(e) || e.getAttribute('aria-label') || e.placeholder || e.id || '').trim().replace(/\d+/g, '#').slice(0, 80);
     // Codes and amounts differ each time, and a wrong one is easily tapped.
     // Only what stands for "none" is worth offering there: "-", "tiada".
@@ -219,8 +293,8 @@
             const v = visualViewport, at = now.e.getBoundingClientRect();
             if (at.bottom > v.offsetTop + v.height - 48 * Math.max(1, v.width / screen.width)) now.e.scrollIntoView({ block: 'center' });
         };
-        const fill = text => {
-            const { e } = now;
+        const fill = said => {
+            const { e } = now, text = capital(e) ? upper(said) : said;
             if (document.activeElement !== e) e.focus();
             // As typing does, so that the page takes notice.
             e.select();
