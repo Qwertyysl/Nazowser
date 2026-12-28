@@ -83,7 +83,13 @@ object Updates {
         setRequestProperty("User-Agent", "Nazowser")
     }
 
-    fun checkNow() { if (now.value.state == State.IDLE) job = scope.launch { check() } }
+    /** For the screen: the app stays open for days, and what it saw then may not be the newest any more. */
+    fun look() { if (System.currentTimeMillis() - now.value.checked !in 0..60_000) checkNow() }
+    fun checkNow() {
+        if (now.value.state != State.IDLE && now.value.state != State.READY) return
+        now.update { it.copy(state = State.CHECKING, error = null) }
+        job = scope.launch { check() }
+    }
 
     /** Looks once a day, and says so once for each version. */
     fun daily() {
@@ -103,8 +109,14 @@ object Updates {
 
     suspend fun check() {
         now.update { it.copy(state = State.CHECKING, error = null) }
+        val error = ask()
+        now.update { it.copy(state = if (it.newer?.let(::fetched) == true) State.READY else State.IDLE, error = error) }
+    }
+
+    /** Brings the list up to date, or says why not and leaves it as it was. */
+    private suspend fun ask(): String? {
         Net.ready.await()
-        val error = try {
+        return try {
             val c = open(source)
             c.setRequestProperty("Accept", "application/vnd.github+json")
             when (c.responseCode) {
@@ -120,14 +132,13 @@ object Updates {
                 else -> tr("GitHub answered with error ${c.responseCode}.", "GitHub balas dengan ralat ${c.responseCode}.")
             }
         } catch (_: Exception) { tr("GitHub could not be reached. Check the connection.", "GitHub tak dapat dihubungi. Semak sambungan.") }
-        now.update { it.copy(state = if (it.newer?.let(::fetched) == true) State.READY else State.IDLE, error = error) }
     }
     private fun fetched(r: Release) = file(r).let { it.length() == r.size && refusal(it, r) == null }
 
     // ---- Fetching --------------------------------------------------------
 
     fun download() {
-        val r = now.value.newer ?: return
+        if (now.value.newer == null) return
         if (now.value.state != State.IDLE) return
         now.update { it.copy(state = State.LOADING) }
         val last = job
@@ -135,6 +146,10 @@ object Updates {
             // Two must not write the same file.
             last?.cancelAndJoin()
             now.update { it.copy(state = State.LOADING, done = 0, speed = 0, error = null) }
+            // Straight to the newest, whatever was the newest when the button was drawn. Without an answer, that one will do.
+            ask()
+            ensureActive()
+            val r = now.value.newer ?: return@launch now.update { it.copy(state = State.IDLE) }
             val error = try { fetch(r); refusal(file(r), r)?.also { file(r).delete() } } catch (_: IOException) { tr("The download was cut off. Try again; it goes on where it stopped.", "Muat turun terputus. Cuba lagi; ia sambung dari tempat ia berhenti.") }
             ensureActive()
             now.update { it.copy(state = if (error == null) State.READY else State.IDLE, error = error, speed = 0) }

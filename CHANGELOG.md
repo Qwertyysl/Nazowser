@@ -2,6 +2,10 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.10
+
+- Updates go straight to the newest version. The app could offer the one before it, when it had stayed open since that came out
+
 ## 0.2.9
 
 - The address opens in a window in the middle of the screen, with the page blurred behind it. A long one is shown over several lines, so a tap goes straight to the part you want to change, then Go

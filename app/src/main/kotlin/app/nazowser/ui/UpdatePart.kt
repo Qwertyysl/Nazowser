@@ -15,7 +15,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -28,6 +27,7 @@ import app.nazowser.core.Settings
 import app.nazowser.core.Updates
 import app.nazowser.core.Updates.State
 import app.nazowser.core.tr
+import androidx.lifecycle.compose.LifecycleStartEffect
 
 /** The version, a newer one if there is one, and what changed in each. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -37,8 +37,7 @@ fun UpdatePart(p: Prefs) {
     val c = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val newer = now.newer
-    // What is shown is from the last look; the first time there is nothing.
-    LaunchedEffect(Unit) { if (now.checked == 0L) Updates.checkNow() }
+    LifecycleStartEffect(Unit) { Updates.look(); onStopOrDispose {} }
     Card {
         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Icon(if (newer == null) Icons.Check else Icons.Update, null, Modifier.size(28.dp), tint = c.primary)

@@ -2,6 +2,7 @@ package app.nazowser
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Build
 import app.nazowser.core.Settings
 import app.nazowser.core.Updates
 import app.nazowser.core.Updates.State
@@ -19,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -40,7 +42,8 @@ class UpdatesTest {
     private fun release(tag: String, vararg names: String, draft: Boolean = false, pre: Boolean = false) = JSONObject()
         .put("tag_name", tag).put("draft", draft).put("prerelease", pre).put("published_at", "2026-12-24T01:02:03Z").put("body", "- New")
         .put("assets", JSONArray(names.map { JSONObject().put("name", it).put("state", "uploaded").put("size", apk.size).put("digest", "sha256:$sum").put("browser_download_url", "$site/go/$it") }))
-    private fun list() = JSONArray(listOf(
+    private var older = false
+    private fun list() = if (older) JSONArray(listOf(release("v9.9.0", "nazowser-9.9.0-arm64-v8a.apk"))).toString() else JSONArray(listOf(
         release("v9.9.0", "nazowser-9.9.0-arm64-v8a.apk"), release("v9.10.0", "nazowser-9.10.0-armeabi-v7a.apk", "nazowser-9.10.0-arm64-v8a.apk"),
         release("v9.11.0", "nazowser-9.11.0-arm64-v8a.apk", draft = true), release("v9.12.0", "nazowser-9.12.0-arm64-v8a.apk", pre = true),
         // Being built: the notes are there and the files are not.
@@ -65,11 +68,12 @@ class UpdatesTest {
         server.start()
         Updates.source = "$site/list"
         Settings.update { copy(updates = false) }
+        ReflectionHelpers.setStaticField(Build::class.java, "SUPPORTED_ABIS", arrayOf("arm64-v8a"))
     }
     @After fun stop() { server.stop(0); Updates.now.value = Updates.Now() }
 
     private val file get() = File(App.it.cacheDir, "update/nazowser-9.10.0.apk")
-    private fun known(change: PackageInfo.() -> Unit = {}) = shadowOf(App.it.packageManager).setPackageArchiveInfo(file.path, PackageInfo().apply {
+    private fun known(at: File = file, change: PackageInfo.() -> Unit = {}) = shadowOf(App.it.packageManager).setPackageArchiveInfo(at.path, PackageInfo().apply {
         packageName = App.it.packageName; applicationInfo = ApplicationInfo().also { it.packageName = packageName }; longVersionCode = 91_000; change()
     })
     private fun ended(): Updates.Now { repeat(400) { if (Updates.now.value.state !in setOf(State.LOADING, State.CHECKING)) return Updates.now.value; Thread.sleep(25) }; error("still ${Updates.now.value}") }
@@ -83,7 +87,7 @@ class UpdatesTest {
         assertTrue(Updates.compare("0.10.0", "0.9.9") > 0); assertEquals(0, Updates.compare("1.0", "1.0.0"))
     }
 
-    private fun find() { runBlocking { Updates.check() }; Updates.now.value = Updates.now.value.copy(releases = Updates.parse(list(), listOf("arm64-v8a"))) }
+    private fun find() = runBlocking { Updates.check() }
 
     @Test fun fetchesAndGoesOnAfterACut() {
         find(); known()
@@ -94,6 +98,33 @@ class UpdatesTest {
         assertNull(end.error); assertEquals(State.READY, end.state)
         assertTrue(file.readBytes().contentEquals(apk))
         assertEquals(2, ranges.size); assertNull(ranges[0]); assertTrue(ranges[1]!!.startsWith("bytes="))
+    }
+
+    /** The app stays open for days, and more than one version may come out meanwhile. */
+    @Test fun goesStraightToTheNewest() {
+        older = true; find()
+        assertEquals("9.9.0", Updates.now.value.newer!!.version)
+        older = false; known()
+        Updates.download()
+        val end = ended()
+        assertNull(end.error); assertEquals("9.10.0", end.newer!!.version); assertEquals(State.READY, end.state)
+        assertTrue(file.exists())
+    }
+
+    @Test fun looksAgainWhenThePageIsOpened() {
+        older = true; find(); known(File(file.parentFile, "nazowser-9.9.0.apk"))
+        Updates.download(); assertEquals(State.READY, ended().state)
+        older = false
+        // Not at every glance: GitHub answers only so often.
+        Updates.look(); assertEquals("9.9.0", ended().newer!!.version)
+        Updates.now.value = Updates.now.value.copy(checked = System.currentTimeMillis() - 61_000)
+        Updates.look()
+        // What was fetched before is not the newest any more, and is not offered.
+        ended().let { assertEquals("9.10.0", it.newer!!.version); assertEquals(State.IDLE, it.state) }
+        // Without an answer, what is known stays.
+        Updates.now.value = Updates.now.value.copy(checked = 1); code = 403
+        Updates.look(); assertEquals("9.10.0", ended().newer!!.version)
+        known(); Updates.download(); ended().let { assertNull(it.error); assertEquals(State.READY, it.state) }
     }
 
     @Test fun keepsNothingThatIsNotTheApp() {
