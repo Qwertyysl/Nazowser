@@ -4,7 +4,8 @@ The first heading is the version of the app. Every APK gets a new one.
 
 ## 0.2.10
 
-- Updates go straight to the newest version. The app could offer the one before it, when it had stayed open since that came out
+- Updates go straight to the newest version. The app could offer the one before it, when it had stayed open since that came out. A Refresh button looks again at any time
+- On the pages for hand-held scanners, GRN No and GRA No get the number pad too, like GRR No
 
 ## 0.2.9
 

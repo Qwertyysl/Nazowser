@@ -64,12 +64,13 @@ fun UpdatePart(p: Prefs) {
         }
         if (now.state == State.CHECKING || now.state == State.INSTALLING) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(16.dp, 4.dp))
         now.error?.let { Text(it, Modifier.padding(16.dp, 4.dp), style = type.bodyMedium, color = c.error) }
-        Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), Arrangement.End) {
+        Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp, Alignment.End)) {
+            // Always there: another version may have come out since this one was found or fetched.
+            if (now.state != State.LOADING) OutlinedButton(Updates::checkNow, enabled = now.state == State.IDLE || now.state == State.READY) { Text(tr("Refresh", "Semak semula")) }
             when (now.state) {
                 State.LOADING -> TextButton(Updates::cancel) { Text(tr("Cancel", "Batal")) }
                 State.READY, State.INSTALLING -> Button(Updates::install, enabled = now.state == State.READY) { Text(tr("Install", "Pasang")) }
                 else -> if (newer != null) Button(Updates::download, enabled = now.state == State.IDLE) { Text(tr("Download", "Muat turun")) }
-                else OutlinedButton(Updates::checkNow, enabled = now.state == State.IDLE) { Text(tr("Check now", "Semak sekarang")) }
             }
         }
         if (now.state == State.READY) Hint(tr("Android closes the app for a moment to put the new version in. Your tabs come back when you open it again.", "Android tutup app sekejap untuk masukkan versi baharu. Tab kau kembali bila app dibuka semula."))

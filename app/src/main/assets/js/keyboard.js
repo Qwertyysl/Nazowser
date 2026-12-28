@@ -24,28 +24,35 @@
     const some = (set, list) => list.some(w => set.has(w));
 
     const handheld = () => /(?:^|\/)pda(?:\/|$)/i.test(location.pathname);
-    // The number of a receiving record, digits only.
-    const record = /(?:^|[^a-z])grr(?:[\s_.-]*(?:no|num|number|id))?(?![a-z])/i;
+    // Numbers of receiving notes, receiving records and return advices: digits only.
+    // As the page calls the field, alone or two together, but with no number after it yet.
+    const record = /^(?:gr[nra]\s*(?:no|num|number|id)\.?\s*(?:\/|,|or|atau)?\s*)+[:*\s]*$/i;
+    const recordName = /^(?:(?:find|search|open|by|cari)[\s_-]*)*gr[nra](?:[\s_.-]*(?:no|num|number|id))?(?:\[.*\])?$/i;
+    const recordPage = /\bby\s+gr[nra]\s*(?:no|num|number|id)\b/i;
     /** What stands right before `e`, where such pages have its name: the cell or column to the left. */
     const before = e => {
         for (let n = e, up = 0; n && up < 4; n = n.parentElement, up++) for (let b = n.previousSibling; b; b = b.previousSibling) {
             if (b.nodeType !== 1 && b.nodeType !== 3 || /^(?:SCRIPT|STYLE)$/.test(b.nodeName)) continue;
             // That belongs to another field.
             if (b.nodeType === 1 && (b.matches('input:not([type=hidden]),select,textarea') || b.querySelector('input:not([type=hidden]),select,textarea'))) return '';
-            const text = b.textContent.trim();
-            // The title of the page may say it, but is no name of a field.
-            if (/^H[1-6]$/.test(b.nodeName) && !record.test(text)) return '';
+            const text = b.textContent.trim().replace(/\s+/g, ' ');
             if (text) return text.length < 40 ? text : '';
         }
         return '';
     };
-    const recordField = (e, hint, code) => {
+    /** The last of the text above `e`, however the page is built. */
+    const above = e => {
+        const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        walk.currentNode = e;
+        let text = '';
+        for (let n; text.length < 400 && (n = walk.previousNode());) if (!/^(?:SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentNode.nodeName)) text = n.data.replace(/\s+/g, ' ') + ' ' + text;
+        return text.replace(/\s+/g, ' ');
+    };
+    const recordField = (e, label) => {
         if (!handheld()) return false;
-        if (record.test(hint)) return true;
-        const text = before(e);
-        if (text) return record.test(text);
-        // The only field of the page that looks for one.
-        return !code && /[?&]a=[^&]*grr/i.test(location.search) && [ ...document.querySelectorAll('input:not([type]),input[type=text]') ].filter(i => i.getClientRects().length).length === 1;
+        if ([ e.name, e.id ].some(n => recordName.test(n)) || [ e.placeholder, e.getAttribute('aria-label') ?? '', label, before(e) ].some(t => record.test(t.trim()))) return true;
+        // The only field of a page that says what it opens by.
+        return [ ...document.querySelectorAll('input:not([type]),input[type=text]') ].filter(i => i.getClientRects().length).length === 1 && recordPage.test(above(e));
     };
 
     const store = 'nazowser-keyboard';
@@ -65,7 +72,7 @@
         const label = [ ...(e.labels ?? []) ].map(l => l.textContent.trim()).filter(t => t.length < 40).join(' ');
         const named = words(hint), all = words(hint + ' ' + label);
         const handlers = [ 'onchange', 'onblur', 'onkeyup', 'onkeydown', 'onkeypress', 'oninput' ].map(n => e.getAttribute(n) ?? '').join(' ');
-        const code = some(all, codes), number = recordField(e, hint + ' ' + label, code);
+        const code = some(all, codes), number = recordField(e, label);
         let mode = 'text';
         if (/\p{L}/u.test(e.value) || some(named, [ 'date', 'tarikh' ])) mode = 'text';
         else if (number) mode = 'numeric';

@@ -327,14 +327,21 @@ const scanner = `<!doctype html><meta charset=utf-8><script>heard = []; const he
 <form><input name=u placeholder=Username><input type=password name=p></form>`;
 const value = (p, name) => p.evaluate(n => document.querySelector(`[name="${n}"]`).value, name);
 Object.assign(checks, {
-    async 'the number of a receiving record gets the number pad on scanner pages'() {
-        const mode = async (body, path) => pad((await desk(true, body, true, undefined, false, path)).p, 'cari');
-        assert.equal(await mode(search('GRR No'), 'pda/y.php?a=cari'), 'numeric', 'by what stands before it');
-        assert.equal(await mode(search('', 'name=cari id=find_grr_no'), 'pda/x.php'), 'numeric', 'by its own name');
-        assert.equal(await mode(search(''), 'pda/x.php?a=show_grr_list'), 'numeric', 'the only field there');
-        assert.equal(await mode(search('Item code'), 'pda/x.php?a=show_grr_list'), null, 'another field');
-        assert.equal(await mode(search('DO No'), 'pda/x.php'), null, 'numbers with letters');
-        assert.equal(await mode(search('GRR No'), 'x.php'), null, 'not a scanner page');
+    async 'numbers of receiving and return papers get the number pad on scanner pages'() {
+        const mode = async (body, path = 'pda/x.php?a=open') => pad((await desk(true, body, true, undefined, false, path)).p, 'cari');
+        for (const name of [ 'GRR No', 'GRN No / GRR No', 'GRA No', 'GRN No /\n' + ' '.repeat(60) + 'GRR No :' ]) assert.equal(await mode(search(name)), 'numeric', 'by what stands before it: ' + name);
+        for (const id of [ 'find_grr_no', 'grn', 'graNo' ]) assert.equal(await mode(search('', 'name=cari id=' + id)), 'numeric', 'by its own name: ' + id);
+        assert.equal(await mode(search('GRA No', 'name=cari autofocus')), 'numeric', 'with the focus from the start');
+        // Built in another way: only the title tells.
+        const title = (t, more = '') => `<!doctype html><meta charset=utf-8><div><div><h4>${t}</h4></div><p>Dashboard / GRN</p></div><script>var by = 'x';</script><div><div><div><div><div><form><i></i><input name=cari><button>Enter</button>${more}</form></div></div></div></div></div>`;
+        for (const t of [ 'Search By GRR No', 'Open By GRN No / GRR No', 'Open By GRA No' ]) assert.equal(await mode(title(t)), 'numeric', 'by the title: ' + t);
+        assert.equal(await mode(title('Open By GRA No', '<input name=lain>')), null, 'one of two fields');
+        assert.equal(await mode(title('GRN')), null, 'a title that names no number');
+        assert.equal(await mode(search('Item code')), null, 'another field');
+        assert.equal(await mode(search('GRN No: 1234')), null, 'a number that is there already');
+        assert.equal(await mode(search('', 'name=cari id=grn_barcode')), null, 'a code');
+        assert.equal(await mode(search('DO No')), null, 'numbers with letters');
+        assert.equal(await mode(search('GRA No'), 'x.php'), null, 'not a scanner page');
         // The way back to letters is there too.
         const { p } = await desk(true, search('GRR No'), true, undefined, false, 'pda/x.php');
         await pad(p, 'cari'); await tapSwitch(p);
