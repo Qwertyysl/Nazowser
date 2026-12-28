@@ -335,6 +335,7 @@ Object.assign(checks, {
         // Built in another way: only the title tells.
         const title = (t, more = '') => `<!doctype html><meta charset=utf-8><div><div><h4>${t}</h4></div><p>Dashboard / GRN</p></div><script>var by = 'x';</script><div><div><div><div><div><form><i></i><input name=cari><button>Enter</button>${more}</form></div></div></div></div></div>`;
         for (const t of [ 'Search By GRR No', 'Open By GRN No / GRR No', 'Open By GRA No' ]) assert.equal(await mode(title(t)), 'numeric', 'by the title: ' + t);
+        assert.equal(await mode(title('Open By GRA No').replace('<script>', `<div style="display:none"><p>${'menu '.repeat(200)}</p></div><script>`)), 'numeric', 'a closed menu in between');
         assert.equal(await mode(title('Open By GRA No', '<input name=lain>')), null, 'one of two fields');
         assert.equal(await mode(title('GRN')), null, 'a title that names no number');
         assert.equal(await mode(search('Item code')), null, 'another field');

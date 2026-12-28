@@ -40,12 +40,12 @@
         }
         return '';
     };
-    /** The last of the text above `e`, however the page is built. */
+    /** The last of the text to be seen above `e`, however the page is built. */
     const above = e => {
         const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         walk.currentNode = e;
         let text = '';
-        for (let n; text.length < 400 && (n = walk.previousNode());) if (!/^(?:SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentNode.nodeName)) text = n.data.replace(/\s+/g, ' ') + ' ' + text;
+        for (let n; text.length < 400 && (n = walk.previousNode());) if (n.data.trim() && n.parentNode.getClientRects().length) text = n.data.replace(/\s+/g, ' ') + ' ' + text;
         return text.replace(/\s+/g, ' ');
     };
     const recordField = (e, label) => {
