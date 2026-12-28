@@ -2,6 +2,10 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.9
+
+- Editing a long address: it is shown over up to five lines, so a tap goes straight to the part you want to change. A longer one slides up and down
+
 ## 0.2.8
 
 - Works on Android 9 and 10 too. On Android 9 the app asks once before it may save files in the Download folder

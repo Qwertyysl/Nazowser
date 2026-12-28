@@ -356,6 +356,14 @@ private fun AddressBar(tab: Tab, p: Prefs, onEdit: () -> Unit, onStats: (Boolean
 
 private val barText = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp)
 
+private val lineEnd = Regex("[\\r\\n]+")
+private fun oneLine(v: TextFieldValue): TextFieldValue {
+    if ('\n' !in v.text && '\r' !in v.text) return v
+    // An address that was broken over lines is put together again; words stay apart.
+    val between = if (asAddress(v.text.replace(lineEnd, "")) != null) "" else " "
+    return TextFieldValue(v.text.replace(lineEnd, between), TextRange(v.text.take(v.selection.end).replace(lineEnd, between).length))
+}
+
 @Composable
 private fun Edit(tab: Tab, p: Prefs, tint: Color?, done: (String?) -> Unit) {
     val start = if (tab.home) "" else tab.url
@@ -378,7 +386,12 @@ private fun Edit(tab: Tab, p: Prefs, tint: Color?, done: (String?) -> Unit) {
         Column(Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard)).then(if (p.barAtBottom) Modifier.ridesKeyboard() else Modifier), verticalArrangement = if (p.barAtBottom) Arrangement.Bottom else Arrangement.Top) {
             val field = @Composable {
                 TextField(
-                    text, { text = it }, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp, 8.dp).focusRequester(focus), shape = CircleShape, singleLine = true,
+                    // Several lines: any part of a long address can be tapped, with nothing to slide.
+                    text, { new ->
+                        // Enter, also a scanner's or a real keyboard's, goes there. Line ends in what is pasted are left out.
+                        val enter = new.text.length == text.text.length - text.selection.length + 1 && new.text.getOrNull(new.selection.start - 1) == '\n'
+                        if (enter) { if (text.text.isNotBlank()) done(text.text) } else text = oneLine(new)
+                    }, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(12.dp, 8.dp).focusRequester(focus), shape = RoundedCornerShape(28.dp), maxLines = 5,
                     placeholder = { Text(tr("Search or enter address", "Cari atau taip alamat")) }, leadingIcon = { Action(Icons.Back, tr("Cancel", "Batal")) { done(null) } },
                     trailingIcon = { if (text.text.isNotEmpty()) Action(Icons.Close, tr("Clear", "Kosongkan")) { text = TextFieldValue() } },
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
