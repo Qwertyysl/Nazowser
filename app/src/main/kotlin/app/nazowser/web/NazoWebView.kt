@@ -1,5 +1,7 @@
 package app.nazowser.web
 
+import kotlin.math.pow
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
@@ -190,10 +192,30 @@ class NazoWebView(private val wrapper: MutableContextWrapper, private val tab: T
         return super.overScrollBy(dx, dy, x, y, rangeX, rangeY, maxX, maxY, touch)
     }
 
+    private var growth: ValueAnimator? = null
+    private var touched = 0L
+    /** Brings a small page to the size [to], 1 being that of a page made for a phone, for the field that was tapped. `keyboard.js` keeps it in view meanwhile. */
+    @Suppress("DEPRECATION")
+    fun grow(to: Double) {
+        // For a finger only: a page may not play with it.
+        if (gone || to.isNaN() || SystemClock.uptimeMillis() - touched > 5000) return
+        val by = (to.coerceIn(.2, 5.0) * resources.displayMetrics.density / scale).coerceIn(.2, 6.0)
+        var last = 1.0
+        growth?.cancel()
+        growth = ValueAnimator.ofFloat(0f, 1f).setDuration(220).apply {
+            addUpdateListener {
+                val now = by.pow(it.animatedFraction.toDouble())
+                if (!gone && now != last) zoomBy((now / last).toFloat())
+                last = now
+            }
+            start()
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> pull.down(e.x, e.y)
+            MotionEvent.ACTION_DOWN -> { growth?.cancel(); touched = e.eventTime; pull.down(e.x, e.y) }
             MotionEvent.ACTION_POINTER_DOWN -> pull.no()
             MotionEvent.ACTION_MOVE -> {
                 val whose = pull.move(e.x, e.y)

@@ -569,6 +569,55 @@ Object.assign(checks, {
         await keyboard(wide, true); await wide.waitForTimeout(200);
         near(await wide.evaluate(() => { const r = document.querySelector('[name=f40]').getBoundingClientRect(), v = visualViewport; return Math.round((r.top + r.height / 2 - v.offsetTop) / v.height * 100); }), 'wide page');
 
+        // Small as it is there, the app is asked to make it larger, and does so in steps.
+        const growth = p => p.evaluate(() => keys.sent.filter(m => m.t === 'zoom').map(m => m.to));
+        const engine = async (p, to) => { const c = await p.context().newCDPSession(p), from = await p.evaluate(() => visualViewport.scale); for (let i = 1; i <= 6; i++) { await c.send('Emulation.setPageScaleFactor', { pageScaleFactor: from * (to / from) ** (i / 6) }); await p.waitForTimeout(30); } await p.waitForTimeout(400); };
+        const seen = (p, name) => p.evaluate(n => { const e = document.querySelector(`[name=${n}]`), r = e.getBoundingClientRect(), v = visualViewport; return { letters: parseFloat(getComputedStyle(e).fontSize) * screen.width / v.width, x: (r.left + r.width / 2 - v.offsetLeft) / v.width * 100, left: r.left - v.offsetLeft, right: v.offsetLeft + v.width - r.right, y: (r.top + r.height / 2 - v.offsetTop) / v.height * 100 }; }, name);
+        const grid = `<!doctype html><body style="margin:0;font:13px sans-serif;width:1200px">${Array.from({ length: 40 }, (_, i) => `<p style="margin:0;height:40px;white-space:nowrap">Kod <input name=a${i} style="font-size:13px;width:150px"><input name=b${i} style="font-size:13px;width:150px;margin-left:560px"></p>`).join('')}<input name=lebar style="font-size:13px;width:900px">
+<div style="position:fixed;left:500px;top:300px"><input name=kotak style="font-size:13px;width:120px"></div>`;
+        const big = async () => (await desk(true, grid, false, { viewport: { width: 400, height: 780 }, hasTouch: true, isMobile: true })).p;
+        const press = async (p, name) => { const [ x, y ] = await p.evaluate(n => { const r = document.querySelector(`[name=${n}]`).getBoundingClientRect(), v = visualViewport; return [ (r.left + 20 - v.offsetLeft), (r.top + r.height / 2 - v.offsetTop) ]; }, name); await p.touchscreen.tap(x, y); await p.waitForTimeout(50); };
+        for (const name of [ 'b12', 'a12', 'kotak' ]) {
+            const p = await big();
+            assert.ok((await seen(p, name)).letters < 8, 'not small to begin with');
+            await press(p, name);
+            assert.equal(await p.evaluate(() => document.activeElement.name), name);
+            assert.deepEqual(await growth(p), [], 'before the keyboard came');
+            await keyboard(p, true); await p.waitForTimeout(120);
+            const asked = await growth(p); assert.equal(asked.length, 1);
+            await engine(p, asked[0]);
+            const at = await seen(p, name);
+            assert.ok(at.letters > 15 && at.letters < 17, `${name}: letters of ${at.letters}`);
+            assert.ok(at.left >= 0 && at.right >= 0 && at.y > 0 && at.y < 85, `${name}: ${JSON.stringify(at)}`);
+            if (name !== 'kotak') near(at.y, name + ' made larger');
+            if (name === 'b12') {
+                near(at.x, 'from the side');
+                // The next field only has to come into view.
+                await press(p, 'b13'); await p.waitForTimeout(300);
+                assert.equal((await growth(p)).length, 1, 'larger twice');
+            }
+        }
+        const slow = await big();
+        await press(slow, 'b12'); await keyboard(slow, true); await slow.waitForTimeout(120);
+        await engine(slow, (await growth(slow))[0] * 2);
+        const [ all, again ] = await growth(slow); await engine(slow, again); await slow.waitForTimeout(500);
+        const end = await seen(slow, 'b12');
+        assert.ok(Math.abs(all / again - 1) < .05 && end.letters > 15 && end.letters < 17, 'too large at first: ' + end.letters); near(end.y, 'after the second time');
+        assert.equal((await growth(slow)).length, 2);
+        const far = await big();
+        await far.evaluate(() => scrollTo(0, 1e6)); await press(far, 'lebar'); await keyboard(far, true); await far.waitForTimeout(120);
+        await engine(far, (await growth(far))[0]);
+        const whole = await seen(far, 'lebar');
+        assert.ok(whole.letters >= 12.9 && whole.left > -2, 'a wide field from its start: ' + JSON.stringify(whole));
+        // Not on a page made for a phone, nor when the page itself picks a field.
+        assert.deepEqual(await growth(p), []);
+        const small = await phone(rows(30).replaceAll('height:30px', 'height:30px;font-size:9px'));
+        await tap(small, 'f4', 50); await keyboard(small, true); await small.waitForTimeout(200);
+        assert.deepEqual(await growth(small), [], 'small letters on a page for a phone');
+        const self = await big();
+        await self.evaluate(() => document.querySelector('[name=b12]').focus()); await self.waitForTimeout(700);
+        assert.deepEqual(await growth(self), []);
+
         // In a frame, which is told nothing of the keyboard.
         const framed = await phone(`<iframe style="border:0;width:100%;height:2100px"></iframe>`);
         await framed.evaluate(b => { document.querySelector('iframe').srcdoc = b; }, rows(30));

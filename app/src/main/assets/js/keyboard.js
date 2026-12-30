@@ -488,8 +488,35 @@
     const later = (job, ...times) => { timers.forEach(clearTimeout); timers = times.map(t => setTimeout(job, t)); };
     // What stays on the screen by itself has its place.
     const stuck = e => { for (; e && e !== document.documentElement; e = e.parentElement) if (/fixed|sticky/.test(getComputedStyle(e).position)) return true; return false; };
-    const middle = () => {
+    // A page made for a big screen is shown small. The app makes it larger, as
+    // two fingers would, until what is typed can be read; it is the only one
+    // that can. A frame of the same site knows how large it all is, too.
+    const glass = (() => { try { return globalThis.top.visualViewport; } catch { return null; } })();
+    const letters = e => parseFloat(getComputedStyle(e).fontSize) * screen.width / glass.width;
+    // Only where more than the width of the screen is shown: a page made for a phone has the letters it wants.
+    const tiny = e => glass && port && glass.width > screen.width * 1.15 && letters(e) < 12;
+    let growing = null;
+    const follow = () => { const e = growing; e?.scrollIntoView({ block: 'center', inline: e.getBoundingClientRect().width > glass.width * .95 ? 'start' : 'center', behavior: 'instant' }); };
+    const grow = e => {
+        const now = letters(e), all = glass.width * .94 / e.getBoundingClientRect().width;
+        // A wide field is rather shown whole, as long as it can be read.
+        const goal = now * Math.min(16 / now, Math.max(all, 13 / now), 6);
+        // Told as the size to end at: some engines make a field larger by themselves meanwhile.
+        const ask = () => port.postMessage(JSON.stringify({ t: 'zoom', to: goal / letters(e) * screen.width / glass.width }));
+        growing = e;
+        follow();
+        ask();
+        const end = () => { if (growing !== e) return; follow(); growing = null; if (wanted() === e) middle(true); };
+        setTimeout(() => {
+            // Not there on a slow phone, or past it: once more.
+            if (growing !== e || Math.abs(Math.log(goal / letters(e))) < .12) return end();
+            ask();
+            setTimeout(end, 450);
+        }, 450);
+    };
+    const middle = grown => {
         const e = wanted();
+        if (e && grown !== true && tiny(e)) return grow(e);
         if (!e || stuck(e)) return;
         // A frame does not know what of it is on the screen; the engine does.
         if (globalThis.top !== globalThis) return e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -512,7 +539,7 @@
         // A page that picks a field by itself as it opens stays at its top.
         for (const t of [ 'pointerdown', 'keydown' ]) window.addEventListener(t, e => { touched = touched || e.isTrusted; }, true);
         // A finger that scrolls knows better.
-        window.addEventListener('touchmove', () => later(() => {}), { capture: true, passive: true });
+        window.addEventListener('touchmove', () => { growing = null; later(() => {}); }, { capture: true, passive: true });
         window.addEventListener('focusin', e => {
             if (!touched || !typed(e.target)) return;
             // After the tap has reached the page, or it would hit something else.
@@ -521,6 +548,9 @@
             if (tall - last > 120) later(middle, 80); else if (globalThis.top === globalThis) later(middle, 500); else later(middle, 500, 1000);
         }, true);
         window.addEventListener('focusout', () => setTimeout(() => { if (!wanted()) leaveRoom(); }, 400), true);
+        // Tapped again after it was made small with two fingers.
+        window.addEventListener('click', e => { if (e.isTrusted && tall - last > 120 && e.target === wanted() && tiny(e.target)) later(middle, 80); }, true);
+        glass?.addEventListener('resize', follow);
         visualViewport.addEventListener('resize', () => {
             const before = last;
             measure();

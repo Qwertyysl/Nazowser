@@ -2,6 +2,10 @@
 
 The first heading is the version of the app. Every APK gets a new one.
 
+## 0.2.12
+
+- On pages made for a big screen, a tap on a small field makes the page larger and brings the field to the middle, ready to type in
+
 ## 0.2.11
 
 - The question before a download is a small card: what the file is, a Booster switch in place of the slider, and a pencil to rename it
