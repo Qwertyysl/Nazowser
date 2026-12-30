@@ -1,0 +1,62 @@
+# Builds the APKs of a version and puts them in its release.
+# Make a release with the tag v<first heading of CHANGELOG.md>; this does the rest.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      # The certificate that phones already know. An APK with another one cannot update the app.
+      CERT: 29c104f820fabaf739b942440f7faefcc6a3103b5c63373da31778f848d0f3cd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Version and key
+        env:
+          KEYSTORE: ${{ secrets.NAZO_KEYSTORE_BASE64 }}
+        run: |
+          version=$(grep -m1 -oP '^## \K\d+\.\d+\.\d+$' CHANGELOG.md)
+          if [ "v$version" != "$TAG" ]; then echo "::error::The tag is $TAG, but CHANGELOG.md starts with $version."; exit 1; fi
+          if [ -z "$KEYSTORE" ]; then echo "::error::The secret NAZO_KEYSTORE_BASE64 is missing (Settings, Secrets and variables, Actions)."; exit 1; fi
+          printf %s "$KEYSTORE" | base64 -di > "$RUNNER_TEMP/key.keystore"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "NAZO_KEYSTORE=$RUNNER_TEMP/key.keystore" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+
+      - name: Tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
+          rustup default 1.100.1
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build
+        run: ./gradlew --no-daemon :app:assembleRelease -Pnazo.abis=arm64-v8a,armeabi-v7a
+
+      - name: Check
+        run: |
+          mkdir out
+          for abi in arm64-v8a armeabi-v7a; do
+            apk="out/nazowser-$VERSION-$abi.apk"
+            cp "app/build/outputs/apk/release/app-$abi-release.apk" "$apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep -q "SHA-256 digest: $CERT" || { echo "::error::$apk has another key than the app on the phones."; exit 1; }
+            "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" | grep -q "versionName='$VERSION'"
+            unzip -l "$apk" | grep -q "lib/$abi/libnazocore.so"
+          done
+
+      - name: Publish
+        run: |
+          awk '/^## /{n++; next} n==1' CHANGELOG.md > notes.md
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "Nazowser $VERSION" --notes-file notes.md
+          gh release edit "$TAG" --title "Nazowser $VERSION" --notes-file notes.md
+          gh release upload "$TAG" out/*.apk --clobber
