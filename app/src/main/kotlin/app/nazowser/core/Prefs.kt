@@ -47,7 +47,6 @@ data class Prefs(
     val dns: String = "",
     /** User-defined servers, as JSON in the format of `assets/dns.json`. */
     val customDns: Set<String> = emptySet(),
-    val connections: Int = 16,
     val askDownload: Boolean = true,
     val wifiOnly: Boolean = false,
     val search: Search = Search.GOOGLE,
@@ -102,7 +101,6 @@ object Settings {
             saver = enum("saver", d.saver),
             dns = store.getString("dns", d.dns)!!,
             customDns = strings("customDns", d.customDns),
-            connections = store.getInt("connections", d.connections),
             askDownload = store.getBoolean("askDownload", d.askDownload),
             wifiOnly = store.getBoolean("wifiOnly", d.wifiOnly),
             search = enum("search", d.search),
@@ -152,7 +150,6 @@ object Settings {
             putString("saver", p.saver.name)
             putString("dns", p.dns)
             putStringSet("customDns", p.customDns)
-            putInt("connections", p.connections)
             putBoolean("askDownload", p.askDownload)
             putBoolean("wifiOnly", p.wifiOnly)
             putString("search", p.search.name)

@@ -657,13 +657,6 @@ class ScreensTest {
         ui.onNodeWithText("harga.xlsx").assertExists(); ui.onNodeWithContentDescription("Rename").assertExists()
         ui.onNodeWithText("Cancel").performClick()
 
-        // Nothing to switch with one connection.
-        app.nazowser.core.Settings.update { copy(connections = 1) }
-        ui.runOnUiThread { Prompts.download.value = offer.copy(name = "satu.zip") }
-        ui.onNodeWithText("satu.zip").assertExists(); ui.onNodeWithText("Booster").assertDoesNotExist()
-        ui.onNodeWithText("Download").performClick()
-        assertEquals(1, started("satu.zip"))
-        app.nazowser.core.Settings.update { copy(connections = 16) }
         // Nothing is left for the next test, which counts from one again: the second call does the first at once.
         Downloads.removeLater(Downloads.list.value.map { it.id }.toSet(), files = true)
         Downloads.removeLater(emptySet(), files = false)

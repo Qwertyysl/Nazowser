@@ -6,7 +6,7 @@ Browser Android yang laju: iklan disekat, muat turun sampai 16 sambungan, DNS se
 
 - **Sekat iklan dan penjejak** dengan enjin [adblock-rust](https://github.com/brave/adblock-rust) dan senarai uBlock Origin, EasyList, EasyPrivacy, ABPindo dan HaGeZi Light. Jumlah yang disekat ditunjuk untuk setiap laman dan keseluruhan.
 - **YouTube**: iklan dibuang, intro / penaja dilangkau (data [SponsorBlock](https://sponsor.ajay.app)), audio terus main bila browser ditutup dari senarai app.
-- **Muat turun** 1 hingga 16 sambungan, kelajuan asal + tambahan booster ditunjuk secara langsung, sambung semula sendiri bila rangkaian putus. Bila siap, tempohnya ditunjuk dengan butang Open.
+- **Muat turun** dengan suis Booster (16 sambungan), kelajuan asal + tambahan booster ditunjuk secara langsung, sambung semula sendiri bila rangkaian putus. Bila siap, tempohnya ditunjuk dengan butang Open.
 - **DNS** sendiri (DoH, DoT atau biasa) dengan bacaan ms secara langsung; yang paling laju di atas.
 - **Penjimat data** (ikon daun, berasingan daripada sekatan iklan): gambar dikecilkan, kualiti video dihadkan. Mampatan semua gambar dan ikon melalui [wsrv.nl](https://wsrv.nl) adalah pilihan dan ditutup sehingga dipersetujui; servis itu nampak alamat gambar dan IP, tanpa cookie atau alamat laman. Laman yang dilog masuk dan rangkaian sendiri tak dihantar.
 - **Tab di belakang kekal hidup**: 2 hingga 12 tab disimpan dalam memori ikut RAM telefon.

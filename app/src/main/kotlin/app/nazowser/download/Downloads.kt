@@ -62,6 +62,8 @@ data class Offer(val url: String, val name: String, val mime: String, val size: 
 /** The download list. State changes run in order on the database thread. */
 object Downloads {
     private const val AT_ONCE = 3
+    /** Connections for one file with the booster on. */
+    const val BOOSTED = 16
     private val worker = Db.io.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + worker)
     private lateinit var app: Context
@@ -113,7 +115,7 @@ object Downloads {
         }
         val offer = Offer(url, fileName(url, disposition, type), type, length, headers, tab)
         if (Settings.now.askDownload) Prompts.download.value = offer
-        else start(offer, offer.name, Settings.now.connections)
+        else start(offer, offer.name, BOOSTED)
     }
 
     /** What a file is by its name. Servers often send the type of "any file", or a wrong one. */

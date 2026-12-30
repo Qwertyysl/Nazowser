@@ -5,6 +5,7 @@ The first heading is the version of the app. Every APK gets a new one.
 ## 0.2.12
 
 - On pages made for a big screen, a tap on a small field makes the page larger and brings the field to the middle, ready to type in
+- The slider for connections is gone from the settings too. The Booster switch before a download is all there is to choose
 
 ## 0.2.11
 

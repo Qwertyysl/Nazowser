@@ -42,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,7 +50,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -128,7 +126,9 @@ private fun summary(part: SettingsPart, p: Prefs, blocked: Long) = when (part) {
     SettingsPart.BLOCK -> if (p.blocking) tr("On, ${number(blocked)} blocked", "Hidup, ${number(blocked)} disekat") else tr("Off", "Tutup")
     SettingsPart.SAVER -> p.saver.label + if (p.saver != Saver.OFF && p.compress) tr(", every picture compressed", ", semua gambar dimampat") else ""
     SettingsPart.VIDEO -> tr("Background play, skips ${p.skipCategories.size} kinds", "Main di latar, langkau ${p.skipCategories.size} jenis")
-    SettingsPart.DOWNLOAD -> tr("${p.connections} connections at once", "${p.connections} sambungan serentak")
+    SettingsPart.DOWNLOAD -> listOfNotNull(
+        if (p.askDownload) tr("Asks first", "Tanya dulu") else tr("Starts at once", "Terus mula"), if (p.wifiOnly) tr("Wi-Fi only", "Wi-Fi sahaja") else null,
+    ).joinToString(", ")
     SettingsPart.DNS -> Net.find(p)?.name ?: tr("System DNS", "DNS sistem")
     SettingsPart.WORK -> tr("Number pad, calculator, windows", "Papan nombor, kalkulator, tetingkap")
     SettingsPart.LOGINS -> if (p.logins) tr("Kept in this app only", "Disimpan dalam app ini sahaja") else tr("Off", "Tutup")
@@ -312,14 +312,6 @@ private fun Data(p: Prefs, onStats: () -> Unit) {
 
 @Composable
 private fun Download(p: Prefs) = Card {
-    var n by remember(p.connections) { mutableFloatStateOf(p.connections.toFloat()) }
-    Column(Modifier.padding(16.dp, 10.dp)) {
-        Row {
-            Text(tr("Connections at once (booster)", "Sambungan serentak (booster)"), Modifier.weight(1f))
-            Text("${n.toInt()}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.boost)
-        }
-        Slider(n, { n = it }, valueRange = 1f..16f, steps = 14, onValueChangeFinished = { Settings.update { copy(connections = n.toInt()) } })
-    }
     Toggle(tr("Ask before downloading", "Tanya sebelum muat turun"), null, p.askDownload) { Settings.update { copy(askDownload = it) } }
     Toggle(tr("Wi-Fi only", "Guna Wi-Fi sahaja"), null, p.wifiOnly) { Settings.update { copy(wifiOnly = it) } }
 }

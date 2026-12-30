@@ -61,7 +61,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.nazowser.core.Settings
 import app.nazowser.core.tr
 import app.nazowser.download.Downloads
 import app.nazowser.download.Offer
@@ -75,7 +74,6 @@ fun OfferCard(o: Offer, onClose: () -> Unit) = key(o) {
     var renaming by remember { mutableStateOf(false) }
     var boost by remember { mutableStateOf(true) }
     var at by remember { mutableStateOf<Rect?>(null) }
-    val most = remember { Settings.now.connections }
     val c = MaterialTheme.colorScheme
     val grown = remember { Animatable(0f) }
     val focus = remember { FocusRequester() }
@@ -87,7 +85,7 @@ fun OfferCard(o: Offer, onClose: () -> Unit) = key(o) {
     val go = {
         if (name.text.isNotBlank()) {
             thrown = at
-            Downloads.start(o, name.text, if (boost) most else 1)
+            Downloads.start(o, name.text, if (boost) Downloads.BOOSTED else 1)
             onClose()
         }
     }
@@ -119,8 +117,7 @@ fun OfferCard(o: Offer, onClose: () -> Unit) = key(o) {
                     }
                     Action(Icons.Edit, tr("Rename", "Tukar nama")) { name = name.copy(selection = TextRange(0, name.text.substringBeforeLast('.').length)); renaming = true }
                 }
-                // With one connection in the settings there is nothing to switch.
-                if (most > 1) Row(
+                Row(
                     Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerLow).toggleable(boost, role = Role.Switch) { boost = it }.heightIn(min = 56.dp).padding(16.dp, 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
